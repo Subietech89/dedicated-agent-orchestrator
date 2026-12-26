@@ -535,6 +535,109 @@ async def delete_schedule(
     return {"deleted": True, "id": schedule_id}
 
 
+@router.post("/schedules/{schedule_id}/trigger")
+async def trigger_schedule(
+    schedule_id: str,
+    request: Request,
+    principal: Principal = Depends(require_scope(PermissionScope.CONTROL)),
+) -> dict[str, Any]:
+    container = get_container(request)
+    row = await container.db.get("schedules", schedule_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Schedule not found")
+    sched = container.scheduler.deserialize(row)
+    job = await container.jobs.create_job(
+        {
+            "request_type": f"scheduled:{sched['target_type']}",
+            "workspace": sched["workspace"],
+            "priority": sched["priority"],
+            "workload_class": "background",
+            "max_retries": sched["retry_limit"],
+            "payload": sched["target_payload"],
+        },
+        actor=principal,
+    )
+    now_iso = utc_now_iso()
+    await container.db.execute(
+        "UPDATE schedules SET last_run_at = ?, last_status = ?, updated_at = ? WHERE id = ?",
+        (now_iso, f"manual:{job['id']}", now_iso, schedule_id),
+    )
+    await container.audit.record(
+        action="schedule.trigger",
+        actor=principal,
+        target_type="schedule",
+        target_id=schedule_id,
+        details={"job_id": job["id"]},
+    )
+    await container.events.publish("schedule.triggered", {"schedule_id": schedule_id, "job_id": job["id"], "manual": True})
+    return {"triggered": True, "schedule_id": schedule_id, "job": job}
+
+
+# ── Backups ──
+
+@router.get("/backups")
+async def list_backups(
+    request: Request,
+    principal: Principal = Depends(require_scope(PermissionScope.ADMIN)),
+) -> dict[str, Any]:
+    import json
+    from datetime import UTC, datetime
+
+    container = get_container(request)
+    backup_dir = container.settings.backup_path
+    if not backup_dir.exists():
+        return {"backup_dir": str(backup_dir), "items": []}
+    items: list[dict[str, Any]] = []
+    for path in sorted(backup_dir.glob("*.db"), key=lambda p: p.stat().st_mtime, reverse=True):
+        stat = path.stat()
+        checksum = ""
+        checksum_file = path.with_suffix(".db.sha256")
+        if checksum_file.exists():
+            parts = checksum_file.read_text(encoding="utf-8").split()
+            checksum = parts[0] if parts else ""
+        meta: dict[str, Any] = {}
+        meta_file = path.with_suffix(".db.meta.json")
+        if meta_file.exists():
+            try:
+                meta = json.loads(meta_file.read_text(encoding="utf-8"))
+            except Exception:
+                meta = {}
+        items.append(
+            {
+                "filename": path.name,
+                "size_bytes": stat.st_size,
+                "checksum_sha256": checksum or meta.get("checksum_sha256", ""),
+                "schema_version": meta.get("schema_version", ""),
+                "label": meta.get("label", ""),
+                "created_at": meta.get("created_at") or datetime.fromtimestamp(stat.st_mtime, UTC).isoformat(),
+            }
+        )
+    return {"backup_dir": str(backup_dir), "items": items}
+
+
+@router.post("/backups", status_code=201)
+async def create_backup(
+    request: Request,
+    principal: Principal = Depends(require_scope(PermissionScope.ADMIN)),
+) -> dict[str, Any]:
+    container = get_container(request)
+    meta = await container.db.backup(container.settings.backup_dir, label="ui")
+    await container.audit.record(
+        action="backup.create",
+        actor=principal,
+        target_type="backup",
+        target_id=meta.backup_path,
+        details={"checksum_sha256": meta.checksum_sha256, "size_bytes": meta.size_bytes},
+    )
+    return {
+        "backup_path": meta.backup_path,
+        "checksum_sha256": meta.checksum_sha256,
+        "schema_version": meta.schema_version,
+        "created_at": meta.created_at,
+        "size_bytes": meta.size_bytes,
+    }
+
+
 # ── Personas ──
 
 @router.get("/personas")
@@ -632,7 +735,7 @@ async def get_settings_view(
     return {
         "env": s.env,
         "public_url": s.public_url,
-        "verify_hostname": s.verify_hostname,
+        "verify_hostname": s.resolved_verify_hostname,
         "database_backend": s.database_backend,
         "schema_version": await container.db.current_schema_version(),
         "health_interval_seconds": s.health_interval_seconds,
@@ -640,6 +743,7 @@ async def get_settings_view(
         "request_timeout_seconds": s.request_timeout_seconds,
         "mode_grace_period_seconds": s.mode_grace_period_seconds,
         "allow_cloud_providers": s.allow_cloud_providers,
+        "allow_private_callbacks": s.allow_private_callbacks,
         "log_prompts": s.log_prompts,
         "protected_infrastructure": list(InfrastructureGuardrail.PROTECTED_SYSTEMS),
         "runtime_settings": await container.db.list("settings"),
@@ -669,7 +773,7 @@ async def verify_network_posture(
 ) -> dict[str, Any]:
     """Read-only advisory network/DNS/TLS posture check. Never modifies infrastructure."""
     container = get_container(request)
-    hostname = payload.hostname or container.settings.verify_hostname
+    hostname = payload.hostname or container.settings.resolved_verify_hostname
     checks: dict[str, Any] = {"read_only": True, "hostname": hostname}
 
     # DNS resolution
@@ -693,8 +797,8 @@ async def verify_network_posture(
         checks["scheme"] = parsed.scheme
     else:
         checks["advisory"] = (
-            "Verify LAN DNS, Tailscale MagicDNS, Caddy HTTPS, and WAN denial externally "
-            "or via deploy/verify.sh. Orchestrator never edits DNS/Caddy/Tailscale/firewall."
+            "Verify LAN DNS, HTTPS, reverse-proxy routing, and WAN denial externally "
+            "or via deploy/verify.sh. Orchestrator never edits DNS/Caddy/VPN/firewall automatically."
         )
 
     return checks

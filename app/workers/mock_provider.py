@@ -104,6 +104,11 @@ def create_mock_provider_app(initial_state: MockProviderState | None = None) -> 
         state.partial_fail_after_chunks = 2
         return await mock_status()
 
+    @mock_app.get("/health")
+    async def mock_health() -> dict[str, Any]:
+        _check_online()
+        return {"status": "ok", "service": "mock-provider", "mode": state.mode}
+
     @mock_app.get("/readyz")
     async def localai_readyz(authorization: str | None = Header(default=None)) -> dict[str, Any]:
         _check_online()

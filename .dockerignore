@@ -1,0 +1,37 @@
+# Git & IDE
+.git
+.gitignore
+.vscode
+.idea
+.DS_Store
+
+# Python venv & caches
+.venv
+__pycache__
+*.py[cod]
+*$py.class
+*.egg-info
+.pytest_cache
+.mypy_cache
+.ruff_cache
+
+# Secrets & local runtime data
+.env
+.env.*
+!.env.example
+secrets
+data
+backups
+*.db
+*.db-wal
+*.db-shm
+*.bak
+
+# Node build outputs (built fresh inside Docker stage 1)
+frontend/node_modules
+frontend/dist
+
+# Non-runtime docs & tests
+tests
+docs
+examples

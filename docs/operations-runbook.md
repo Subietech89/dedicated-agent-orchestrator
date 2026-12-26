@@ -17,7 +17,7 @@ Preserves logs from the failed container before switching back.
 Pause Node 2 before launching games (Node 1 automatically receives fallback traffic):
 ```bash
 curl -X POST -H "Authorization: Bearer $ORCH_KEY" \
-  https://orchestrator.swaneynet.com/api/resources/node-2-gaming-pc/pause \
+  https://orchestrator.lan.example/api/resources/node-2-gaming-pc/pause \
   -H "Content-Type: application/json" \
   -d '{"reason":"gaming session"}'
 ```

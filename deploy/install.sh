@@ -15,6 +15,11 @@ if grep -q "change-me-in-production" "${ENV_FILE}"; then
   exit 1
 fi
 
+if grep -q "change-me-local-admin-password" "${ENV_FILE}"; then
+  echo "[install] ERROR: Placeholder ORCHESTRATOR_ADMIN_PASSWORD detected in ${ENV_FILE}." >&2
+  exit 1
+fi
+
 echo "[install] Validating Docker Compose config..."
 docker compose -f "${COMPOSE_FILE}" config >/dev/null
 

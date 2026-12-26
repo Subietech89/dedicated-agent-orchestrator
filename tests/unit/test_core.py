@@ -4,8 +4,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import httpx
 import pytest
+from fastapi import FastAPI, Header, Request
+from fastapi.responses import JSONResponse
 
+from app.callbacks.base import HttpCallbackProvider
 from app.database.migrations.runner import MigrationError, run_migrations
 from app.database.sqlite import SQLitePersistenceBackend
 from app.safety.crypto import SecretCipher
@@ -145,3 +149,50 @@ async def test_migration_backup_restore_and_abort_on_backup_failure(tmp_path: Pa
         await run_migrations(db.conn, db_path=db_path, backup_callback=_failing_backup)
 
     await db.close()
+
+
+@pytest.mark.asyncio
+async def test_lan_callback_allowlist_and_http_delivery() -> None:
+    # Private LAN IP blocked by default, allowed ONLY with allow_private=True + explicit allowlist
+    with pytest.raises(UnsafeURLError):
+        validate_callback_url("http://10.10.10.20:9000/hook", ["10.10.10.20"], allow_private=False)
+    assert (
+        validate_callback_url("http://10.10.10.20:9000/hook", ["10.10.10.20"], allow_private=True)
+        == "http://10.10.10.20:9000/hook"
+    )
+    # Link-local metadata always blocked even when allow_private=True
+    with pytest.raises(UnsafeURLError):
+        validate_callback_url("http://169.254.169.254/latest", ["169.254.169.254"], allow_private=True)
+
+    # Real HTTP delivery with HMAC signature and transient 503 retry
+    attempts = 0
+    seen_sig = ""
+    hook_app = FastAPI()
+
+    @hook_app.post("/hook")
+    async def _hook(request: Request, x_orchestrator_signature: str = Header(default="")) -> JSONResponse:
+        nonlocal attempts, seen_sig
+        attempts += 1
+        seen_sig = x_orchestrator_signature
+        if attempts == 1:
+            return JSONResponse({"ok": False}, status_code=503)
+        return JSONResponse({"ok": True}, status_code=200)
+
+    provider = HttpCallbackProvider(
+        allowlist=["10.10.10.20"],
+        allow_private=True,
+        callback_secret="cb-secret-123",
+        max_retries=2,
+        backoff_seconds=0.0,
+        transport=httpx.ASGITransport(app=hook_app),
+    )
+    result = await provider.send_result(
+        "http://10.10.10.20:9000/hook",
+        {"job_id": "job_1", "status": "SUCCEEDED"},
+        idempotency_key="idem-1",
+    )
+    assert result["status"] == "delivered"
+    assert result["attempts"] == 2
+    assert seen_sig.startswith("sha256=")
+    verified = await provider.verify_delivery(result["delivery_id"])
+    assert verified["status"] == "delivered"

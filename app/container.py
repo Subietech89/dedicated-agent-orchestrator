@@ -7,7 +7,7 @@ from typing import Any
 from app.adapters.registry import AdapterRegistry
 from app.audit.service import AuditService
 from app.auth.local import LocalIdentityProvider
-from app.callbacks.base import NoOpCallbackProvider
+from app.callbacks.base import HttpCallbackProvider
 from app.config import Settings
 from app.database.sqlite import SQLitePersistenceBackend
 from app.gateway.router import DeterministicRouter
@@ -52,7 +52,13 @@ class AppContainer:
         )
         self.registry = AdapterRegistry()
         self.cloud_policy = CloudRoutingPolicy(allow_cloud_global=settings.allow_cloud_providers)
-        self.callbacks = NoOpCallbackProvider(allowlist=settings.callback_allowlist_items)
+        get_redactor().register(settings.callback_secret)
+        self.callbacks = HttpCallbackProvider(
+            allowlist=settings.callback_allowlist_items,
+            allow_private=settings.allow_private_callbacks,
+            callback_secret=settings.callback_secret,
+            timeout_seconds=settings.callback_timeout_seconds,
+        )
         self.resources = ResourceService(
             self.db,
             self.registry,

@@ -1,10 +1,26 @@
 services:
-  orchestrator:
+  mock-provider:
+    image: dedicated-agent-orchestrator:dev
     build:
       context: .
       dockerfile: Dockerfile
+    container_name: orchestrator-mock-provider
+    command: ["uvicorn", "app.workers.mock_provider:app", "--host", "0.0.0.0", "--port", "8081"]
+    ports:
+      - "8081:8081"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    networks:
+      - dev_net
+
+  orchestrator:
+    image: dedicated-agent-orchestrator:dev
     container_name: orchestrator-dev
-    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload", "--reload-dir", "/app/app"]
     environment:
       ORCHESTRATOR_ENV: development
       ORCHESTRATOR_SECRET_KEY: dev-only-secret-key-do-not-use-in-prod-123456
@@ -21,18 +37,8 @@ services:
     ports:
       - "8000:8000"
     depends_on:
-      - mock-provider
-    networks:
-      - dev_net
-
-  mock-provider:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    container_name: orchestrator-mock-provider
-    command: ["uvicorn", "app.workers.mock_provider:app", "--host", "0.0.0.0", "--port", "8081"]
-    ports:
-      - "8081:8081"
+      mock-provider:
+        condition: service_healthy
     networks:
       - dev_net
 

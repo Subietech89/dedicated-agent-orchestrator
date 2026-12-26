@@ -1,6 +1,6 @@
 services:
   orchestrator:
-    image: dedicated-agent-orchestrator:${ORCHESTRATOR_IMAGE_TAG:-0.1.0}
+    image: dedicated-agent-orchestrator:${ORCHESTRATOR_IMAGE_TAG:-0.1.1}
     build:
       context: .
       dockerfile: Dockerfile
@@ -16,7 +16,7 @@ services:
     volumes:
       - orchestrator_data:/data
     ports:
-      # Bind privately by default; terminate HTTPS via Caddy on LAN/Tailscale.
+      # Bind privately by default; terminate HTTPS via Caddy on your private LAN.
       - "${ORCHESTRATOR_BIND_IP:-127.0.0.1}:${ORCHESTRATOR_PORT:-8000}:8000"
     networks:
       - orchestrator_net
@@ -34,4 +34,5 @@ volumes:
 
 networks:
   orchestrator_net:
-    name: orchestrator_net
+    name: ${ORCHESTRATOR_DOCKER_NETWORK:-gateway}
+    external: ${ORCHESTRATOR_DOCKER_NETWORK_EXTERNAL:-true}

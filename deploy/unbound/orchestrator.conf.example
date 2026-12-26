@@ -1,6 +1,7 @@
 # Unbound DNS override template for private LAN resolution
+# Replace hostname and IP placeholder (default example matches 10.10.10.0/24 host)
 # Add manually to OPNsense / Unbound host overrides only after explicit review.
 
 server:
-    local-data: "orchestrator.swaneynet.com. IN A 192.168.1.50"
-    local-data-ptr: "192.168.1.50 orchestrator.swaneynet.com"
+    local-data: "orchestrator.lan.example. IN A 10.10.10.136"
+    local-data-ptr: "10.10.10.136 orchestrator.lan.example"

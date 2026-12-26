@@ -1,9 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Read-only verification script (never mutates DNS, Caddy, Tailscale, firewall, or Docker config).
+# Read-only verification script (never mutates DNS, Caddy, VPN, firewall, or Docker config).
 BASE_URL="${1:-http://127.0.0.1:8000}"
-HOSTNAME_CHECK="${ORCHESTRATOR_VERIFY_HOSTNAME:-orchestrator.swaneynet.com}"
+
+if [[ -n "${ORCHESTRATOR_VERIFY_HOSTNAME:-}" ]]; then
+  HOSTNAME_CHECK="${ORCHESTRATOR_VERIFY_HOSTNAME}"
+else
+  HOSTNAME_CHECK="$(python3 -c 'import sys, urllib.parse; print(urllib.parse.urlparse(sys.argv[1]).hostname or "localhost")' "${BASE_URL}")"
+fi
 
 echo "[verify] Checking liveness endpoint ${BASE_URL}/health ..."
 HEALTH="$(curl -sfS "${BASE_URL}/health")"

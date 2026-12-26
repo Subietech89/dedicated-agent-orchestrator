@@ -2,8 +2,8 @@
 
 A private, extensible, provider-neutral AI orchestration control plane ("Brain") for coordinating local, remote, self-hosted, and cloud compute resources, sequential multi-agent pipelines, background jobs, and operational workflows.
 
-> **Working hostname:** `orchestrator.swaneynet.com` (private over LAN & Tailscale)
-> **Version:** `0.1.0` (MVP Phases 0–5)
+> **Network posture:** Private LAN-first (optional remote/VPN access when explicitly opted in)
+> **Version:** `0.1.1` (MVP Phases 0–5 + LAN-first, native Anthropic, HTTP callbacks, full dashboard UI)
 
 ## Key Capabilities
 

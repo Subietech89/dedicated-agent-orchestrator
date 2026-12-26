@@ -1,7 +1,7 @@
 {
   "mcpServers": {
     "dedicated-agent-orchestrator": {
-      "url": "https://orchestrator.swaneynet.com/mcp",
+      "url": "https://orchestrator.lan.example/mcp",
       "headers": {
         "Authorization": "Bearer mcp_REPLACE_WITH_DEDICATED_MCP_CREDENTIAL"
       }

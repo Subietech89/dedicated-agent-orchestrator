@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import json
+
 import httpx
 import pytest
+from fastapi import FastAPI, Header, Request
+from fastapi.responses import StreamingResponse
 
 from app.adapters.base import ProviderConfig, ProviderError
+from app.adapters.cloud import ANTHROPIC_API_VERSION, AnthropicAdapter
 from app.adapters.lmstudio import LMStudioAdapter
 from app.adapters.localai import LocalAIAdapter
 from app.adapters.ollama import OllamaAdapter
@@ -93,5 +98,81 @@ async def test_adapter_failure_scenarios() -> None:
                 timeout_seconds=0.05,
             )
         assert exc_to.value.error_code == "timeout"
+    finally:
+        await adapter.close()
+
+
+@pytest.mark.asyncio
+async def test_anthropic_native_adapter() -> None:
+    fake = FastAPI()
+    seen_headers: dict[str, str] = {}
+    seen_body: dict[str, object] = {}
+
+    @fake.get("/v1/models")
+    async def _models(x_api_key: str = Header(default=""), anthropic_version: str = Header(default="")) -> dict[str, object]:
+        assert x_api_key == "sk-ant-test"
+        assert anthropic_version == ANTHROPIC_API_VERSION
+        return {"data": [{"id": "claude-sonnet-4"}]}
+
+    @fake.post("/v1/messages")
+    async def _messages(request: Request, x_api_key: str = Header(default=""), anthropic_version: str = Header(default="")) -> object:
+        seen_headers["x-api-key"] = x_api_key
+        seen_headers["anthropic-version"] = anthropic_version
+        body = await request.json()
+        seen_body.update(body)
+        if body.get("stream"):
+            async def _gen():
+                yield f"event: content_block_delta\ndata: {json.dumps({'type': 'content_block_delta', 'delta': {'type': 'text_delta', 'text': 'hello '}})}\n\n"
+                yield f"event: content_block_delta\ndata: {json.dumps({'type': 'content_block_delta', 'delta': {'type': 'text_delta', 'text': 'claude'}})}\n\n"
+                yield f"event: message_stop\ndata: {json.dumps({'type': 'message_stop'})}\n\n"
+            return StreamingResponse(_gen(), media_type="text/event-stream")
+        return {
+            "id": "msg_123",
+            "model": body["model"],
+            "content": [{"type": "text", "text": "native reply"}],
+            "stop_reason": "end_turn",
+            "usage": {"input_tokens": 10, "output_tokens": 5},
+        }
+
+    adapter = AnthropicAdapter(
+        ProviderConfig(
+            resource_id="ant-1",
+            provider_type="anthropic",
+            base_url="http://anthropic.mock",
+            api_key="sk-ant-test",
+        ),
+        transport=httpx.ASGITransport(app=fake),
+    )
+    try:
+        assert adapter.is_cloud is True
+        hc = await adapter.health_check()
+        assert hc.healthy
+        models = await adapter.list_models()
+        assert [m.id for m in models] == ["claude-sonnet-4"]
+
+        comp = await adapter.create_completion(
+            {
+                "model": "claude-sonnet-4",
+                "messages": [
+                    {"role": "system", "content": "Be concise."},
+                    {"role": "user", "content": "Hi"},
+                ],
+            }
+        )
+        assert seen_headers["x-api-key"] == "sk-ant-test"
+        assert seen_headers["anthropic-version"] == ANTHROPIC_API_VERSION
+        assert seen_body["system"] == "Be concise."
+        assert comp["choices"][0]["message"]["content"] == "native reply"
+        assert comp["usage"]["total_tokens"] == 15
+
+        chunks = [
+            line
+            async for line in adapter.stream_completion(
+                {"model": "claude-sonnet-4", "messages": [{"role": "user", "content": "Hi"}]}
+            )
+        ]
+        assert any("hello " in c for c in chunks)
+        assert any("claude" in c for c in chunks)
+        assert chunks[-1] == "data: [DONE]"
     finally:
         await adapter.close()

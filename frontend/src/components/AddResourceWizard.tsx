@@ -1,8 +1,9 @@
 import React, { useState } from "react";
 import { apiFetch } from "../api";
-import type { ResourceRecord, ValidationResult } from "../types";
+import type { ProviderCredentialItem, ResourceRecord, ValidationResult } from "../types";
 
 interface Props {
+  credentialRefs?: ProviderCredentialItem[];
   onClose: () => void;
   onComplete: () => void;
 }
@@ -16,7 +17,7 @@ const STEPS = [
   "6. Activate"
 ];
 
-export const AddResourceWizard: React.FC<Props> = ({ onClose, onComplete }) => {
+export const AddResourceWizard: React.FC<Props> = ({ credentialRefs = [], onClose, onComplete }) => {
   const [step, setStep] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -114,11 +115,11 @@ export const AddResourceWizard: React.FC<Props> = ({ onClose, onComplete }) => {
           <label>Select Provider Adapter</label>
           <select value={providerType} onChange={(e) => setProviderType(e.target.value)}>
             <option value="localai">LocalAI (local server / RX 7700 XT)</option>
-            <option value="ollama">Ollama (LAN / Tailscale / Gaming PC)</option>
+            <option value="ollama">Ollama (LAN / Remote Private / Gaming PC)</option>
             <option value="lmstudio">LM Studio</option>
             <option value="openai_compatible">Generic OpenAI-compatible HTTP</option>
             <option value="openai">OpenAI (cloud — opt-in required)</option>
-            <option value="anthropic">Anthropic (cloud — opt-in required)</option>
+            <option value="anthropic">Anthropic native Messages API (cloud — opt-in required)</option>
             <option value="gemini">Gemini (cloud — opt-in required)</option>
           </select>
           <div className="btn-row">
@@ -149,13 +150,24 @@ export const AddResourceWizard: React.FC<Props> = ({ onClose, onComplete }) => {
                 <option value="local_docker">Local Docker</option>
                 <option value="host">Host</option>
                 <option value="lan">LAN</option>
-                <option value="tailscale">Tailscale</option>
+                <option value="remote_private">Remote Private</option>
+                <option value="vpn">VPN</option>
                 <option value="cloud">Cloud</option>
               </select>
             </div>
             <div className="field">
-              <label>Credential Ref (never paste raw secrets in description)</label>
-              <input value={authRef} onChange={(e) => setAuthRef(e.target.value)} placeholder="optional-ref-name" />
+              <label>Credential Ref (stored encrypted in Auth & Audit)</label>
+              <input
+                list="provider-cred-refs"
+                value={authRef}
+                onChange={(e) => setAuthRef(e.target.value)}
+                placeholder="optional-ref-name"
+              />
+              <datalist id="provider-cred-refs">
+                {credentialRefs.map((c) => (
+                  <option key={c.ref} value={c.ref}>{c.description || c.masked_preview}</option>
+                ))}
+              </datalist>
             </div>
             <div className="field">
               <label>Tags (comma-separated)</label>

@@ -19,9 +19,9 @@ resources:
   - id: node-2-gaming-pc
     display_name: "Node 2 — Opportunistic Gaming PC"
     provider_type: ollama
-    base_url: "http://gaming-pc.tailnet:11434"
+    base_url: "http://gaming-pc.lan.example:11434"
     health_url: "/api/version"
-    network_location: tailscale
+    network_location: lan
     tls_verify: true
     is_gpu: true
     priority: 90

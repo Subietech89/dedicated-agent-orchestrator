@@ -163,3 +163,27 @@ async def test_mcp_all_14_tools_and_audit(app_client: tuple[Any, httpx.AsyncClie
     # Mutating MCP call must be audited
     audit_resp = await client.get("/api/audit?action=mcp.orchestrator.set_mode")
     assert len(audit_resp.json()["items"]) >= 1
+
+
+@pytest.mark.asyncio
+async def test_backups_and_schedule_trigger_endpoints(app_client: tuple[Any, httpx.AsyncClient]) -> None:
+    _, client = app_client
+    await _login_admin(client)
+
+    # Create and list backup
+    b_create = await client.post("/api/backups")
+    assert b_create.status_code == 201
+    assert b_create.json()["checksum_sha256"]
+    b_list = await client.get("/api/backups")
+    assert b_list.status_code == 200
+    assert len(b_list.json()["items"]) >= 1
+
+    # Create and manually trigger a schedule
+    sch = await client.post(
+        "/api/schedules",
+        json={"name": "ui-nightly", "expression": "300", "expression_type": "interval"},
+    )
+    assert sch.status_code == 201
+    trig = await client.post(f"/api/schedules/{sch.json()['id']}/trigger")
+    assert trig.status_code == 200
+    assert trig.json()["triggered"] is True

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 import uvicorn
 from fastapi import FastAPI
@@ -15,16 +17,21 @@ from app.mcp.server import router as mcp_router
 def build_standalone_mcp_app() -> FastAPI:
     cfg = get_settings()
     container = AppContainer(cfg)
-    mcp_app = FastAPI(title="Dedicated Agent Orchestrator MCP Server", version="0.1.0")
-    mcp_app.state.container = container
 
-    @mcp_app.on_event("startup")
-    async def _startup() -> None:
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         await container.startup()
+        try:
+            yield
+        finally:
+            await container.shutdown()
 
-    @mcp_app.on_event("shutdown")
-    async def _shutdown() -> None:
-        await container.shutdown()
+    mcp_app = FastAPI(
+        title="Dedicated Agent Orchestrator MCP Server",
+        version="0.1.1",
+        lifespan=lifespan,
+    )
+    mcp_app.state.container = container
 
     @mcp_app.get("/health")
     async def _health() -> dict[str, str]:

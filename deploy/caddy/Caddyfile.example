@@ -1,16 +1,20 @@
-# Caddy reverse-proxy integration template for orchestrator.swaneynet.com
-# Copy manually into your existing Caddyfile ONLY after verifying staging.
+# Caddy reverse-proxy integration snippet (LAN-first)
+# Add inside your wildcard site block (matching your existing Caddyfile layout).
 # Do NOT let any automated tool modify Caddy without explicit approval.
 
-orchestrator.swaneynet.com {
-    # Private access policy: restrict to LAN + Tailscale subnets as needed
-    @denied not remote_ip 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 127.0.0.1 ::1
-    respond @denied 403
+# *.your-domain.example {
+    @orchestrator host orchestrator.your-domain.example
+    handle @orchestrator {
+        # LAN-first access policy (10.10.10.0/24 + local loopback).
+        # Add other RFC1918 subnets or remote/VPN CIDRs ONLY when explicitly opted in.
+        @denied not remote_ip 10.10.10.0/24 127.0.0.1 ::1
+        respond @denied 403
 
-    reverse_proxy orchestrator:8000 {
-        # Required for SSE /api/events and streaming /v1/chat/completions
-        flush_interval -1
-        header_up X-Forwarded-Proto {scheme}
-        header_up X-Forwarded-For {remote_host}
+        reverse_proxy orchestrator:8000 {
+            # Required for SSE /api/events and streaming /v1/chat/completions
+            flush_interval -1
+            header_up X-Forwarded-Proto {scheme}
+            header_up X-Forwarded-For {remote_host}
+        }
     }
-}
+# }

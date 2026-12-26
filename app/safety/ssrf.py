@@ -1,4 +1,4 @@
-"""URL validation and SSRF protection helpers."""
+"""URL validation and SSRF protection helpers with explicit LAN callback opt-in."""
 
 from __future__ import annotations
 
@@ -25,13 +25,23 @@ def validate_http_url(url: str, *, allow_private: bool = True) -> str:
         raise UnsafeURLError("URL must not embed credentials; use a credential reference instead")
 
     if not allow_private:
-        _reject_private_host(parsed.hostname)
+        _reject_private_host(parsed.hostname, allow_rfc1918=False)
     return cleaned.rstrip("/")
 
 
-def validate_callback_url(url: str, allowlist: list[str]) -> str:
-    """Validate a callback destination against SSRF rules and an explicit allowlist."""
-    cleaned = validate_http_url(url, allow_private=False)
+def validate_callback_url(
+    url: str,
+    allowlist: list[str],
+    *,
+    allow_private: bool = False,
+) -> str:
+    """Validate a callback destination against SSRF rules and an explicit allowlist.
+
+    Cloud metadata / link-local (169.254.0.0/16) and loopback remain blocked even when
+    allow_private=True; setting allow_private=True permits RFC1918 LAN targets ONLY if
+    the host explicitly matches allowlist.
+    """
+    cleaned = validate_http_url(url, allow_private=True)
     parsed = urlparse(cleaned)
     host = (parsed.hostname or "").lower()
 
@@ -54,17 +64,21 @@ def validate_callback_url(url: str, allowlist: list[str]) -> str:
 
     if not allowed:
         raise UnsafeURLError(f"Callback destination host {host!r} is not in allowlist")
+
+    _reject_private_host(host, allow_rfc1918=allow_private)
     return cleaned
 
 
-def _reject_private_host(hostname: str) -> None:
+def _reject_private_host(hostname: str, *, allow_rfc1918: bool = False) -> None:
     lowered = hostname.lower()
-    if lowered in ("localhost", "localhost.localdomain") or lowered.endswith(".local"):
-        raise UnsafeURLError(f"Callback host {hostname!r} is blocked (loopback/local)")
+    if lowered in ("localhost", "localhost.localdomain"):
+        raise UnsafeURLError(f"Callback host {hostname!r} is blocked (loopback)")
+    if not allow_rfc1918 and lowered.endswith(".local"):
+        raise UnsafeURLError(f"Callback host {hostname!r} is blocked (local domain)")
     try:
         ip = ipaddress.ip_address(lowered)
-        if _is_disallowed_ip(ip):
-            raise UnsafeURLError(f"Callback IP {ip} is blocked (non-public range)")
+        if _is_disallowed_ip(ip, allow_rfc1918=allow_rfc1918):
+            raise UnsafeURLError(f"Callback IP {ip} is blocked")
         return
     except ValueError:
         pass
@@ -72,8 +86,6 @@ def _reject_private_host(hostname: str) -> None:
     try:
         infos = socket.getaddrinfo(hostname, None, type=socket.SOCK_STREAM)
     except socket.gaierror:
-        # Unresolvable at validation time is allowed if caller explicitly allowlists it later;
-        # network call will still fail safely.
         return
     for info in infos:
         addr = info[4][0]
@@ -81,18 +93,19 @@ def _reject_private_host(hostname: str) -> None:
             ip = ipaddress.ip_address(addr)
         except ValueError:
             continue
-        if _is_disallowed_ip(ip):
+        if _is_disallowed_ip(ip, allow_rfc1918=allow_rfc1918):
             raise UnsafeURLError(
                 f"Callback host {hostname!r} resolves to disallowed IP {ip}"
             )
 
 
-def _is_disallowed_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    return bool(
-        ip.is_private
-        or ip.is_loopback
-        or ip.is_link_local
-        or ip.is_multicast
-        or ip.is_reserved
-        or ip.is_unspecified
-    )
+def _is_disallowed_ip(
+    ip: ipaddress.IPv4Address | ipaddress.IPv6Address,
+    *,
+    allow_rfc1918: bool = False,
+) -> bool:
+    if ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved or ip.is_unspecified:
+        return True
+    if ip.is_private and not allow_rfc1918:
+        return True
+    return False

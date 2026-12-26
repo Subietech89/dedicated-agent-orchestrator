@@ -166,3 +166,56 @@ export interface CredentialItem {
   last_used_at: string | null;
   created_at: string;
 }
+
+export interface ModelAliasRecord {
+  alias: string;
+  target_model: string;
+  preferred_resource_ids: string[];
+  fallback_resource_ids: string[];
+  required_capabilities: string[];
+  enabled: boolean;
+  description: string;
+}
+
+export interface ScheduleRecord {
+  id: string;
+  name: string;
+  target_type: string;
+  workspace: string;
+  priority: number;
+  allowed_modes: string[];
+  expression: string;
+  expression_type: string;
+  enabled: boolean;
+  last_run_at: string | null;
+  next_run_at: string | null;
+  last_status: string | null;
+}
+
+export interface PersonaRecord {
+  id: string;
+  name: string;
+  role: string;
+  system_prompt: string;
+  default_model: string | null;
+  allowed_tools: string[];
+  read_only: boolean;
+  timeout_seconds: number;
+}
+
+export interface ProviderCredentialItem {
+  ref: string;
+  description: string;
+  masked_preview: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BackupRecord {
+  filename: string;
+  size_bytes: number;
+  checksum_sha256: string;
+  schema_version: string;
+  label: string;
+  created_at: string;
+}

@@ -30,7 +30,9 @@ class NetworkLocation(StrEnum):
     LOCAL_DOCKER = "local_docker"
     HOST = "host"
     LAN = "lan"
-    TAILSCALE = "tailscale"
+    REMOTE_PRIVATE = "remote_private"
+    VPN = "vpn"
+    TAILSCALE = "tailscale"  # Legacy alias kept for backwards compatibility
     CLOUD = "cloud"
 
 

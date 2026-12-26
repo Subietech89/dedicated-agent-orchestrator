@@ -57,14 +57,25 @@ class Settings(BaseSettings):
     # Guardrails
     allow_cloud_providers: bool = Field(default=False)
     callback_allowlist: str = Field(default="")
+    allow_private_callbacks: bool = Field(default=False)
+    callback_secret: str = Field(default="")
+    callback_timeout_seconds: float = Field(default=10.0, ge=1.0)
     log_prompts: bool = Field(default=False)
-    verify_hostname: str = Field(default="orchestrator.swaneynet.com")
+    verify_hostname: str = Field(default="")
 
     # Frontend static bundle directory
     frontend_dist_dir: str = Field(default="./frontend/dist")
 
     # Background loops toggle (tests can disable automatic polling if desired)
     enable_background_tasks: bool = Field(default=True)
+
+    @property
+    def resolved_verify_hostname(self) -> str:
+        if self.verify_hostname.strip():
+            return self.verify_hostname.strip()
+        from urllib.parse import urlparse
+
+        return urlparse(self.public_url).hostname or "localhost"
 
     @property
     def callback_allowlist_items(self) -> list[str]:
