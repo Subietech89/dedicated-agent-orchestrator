@@ -13,18 +13,25 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
     ORCHESTRATOR_DATABASE_PATH=/data/orchestrator.db \
     ORCHESTRATOR_BACKUP_DIR=/data/backups \
+    ORCHESTRATOR_WORKSPACES_DIR=/data/workspaces \
+    ORCHESTRATOR_SCAFFOLDS_DIR=/app/scaffolds \
     ORCHESTRATOR_FRONTEND_DIST_DIR=/app/frontend/dist
+
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends git && \
+    rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
 COPY pyproject.toml README.md ./
 COPY app/ ./app/
+COPY scaffolds/ ./scaffolds/
 RUN pip install --upgrade pip && pip install .
 
 COPY --from=frontend-builder /build/frontend/dist ./frontend/dist
 
 RUN useradd --create-home --uid 10001 orchestrator && \
-    mkdir -p /data/backups && \
+    mkdir -p /data/backups /data/workspaces && \
     chown -R orchestrator:orchestrator /app /data
 
 USER orchestrator

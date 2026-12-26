@@ -1,6 +1,6 @@
 services:
   orchestrator:
-    image: dedicated-agent-orchestrator:${ORCHESTRATOR_IMAGE_TAG:-0.1.1}
+    image: dedicated-agent-orchestrator:${ORCHESTRATOR_IMAGE_TAG:-0.2.0}
     build:
       context: .
       dockerfile: Dockerfile
@@ -12,6 +12,8 @@ services:
       ORCHESTRATOR_ENV: production
       ORCHESTRATOR_DATABASE_PATH: /data/orchestrator.db
       ORCHESTRATOR_BACKUP_DIR: /data/backups
+      ORCHESTRATOR_WORKSPACES_DIR: /data/workspaces
+      ORCHESTRATOR_SCAFFOLDS_DIR: /app/scaffolds
       ORCHESTRATOR_FRONTEND_DIST_DIR: /app/frontend/dist
     volumes:
       - orchestrator_data:/data
@@ -28,6 +30,23 @@ services:
       timeout: 5s
       retries: 3
       start_period: 10s
+
+  # Optional read-only Docker Socket Proxy for Docker Manager diagnostics.
+  # Uncomment and set ORCHESTRATOR_DOCKER_PROXY_URL=http://docker-socket-proxy:2375 in .env.
+  # NOTE: POST=0 keeps it strictly read-only. Never mount docker.sock into orchestrator directly.
+  # docker-socket-proxy:
+  #   image: tecnativa/docker-socket-proxy:latest
+  #   container_name: orchestrator-docker-proxy
+  #   restart: unless-stopped
+  #   environment:
+  #     CONTAINERS: "1"
+  #     INFO: "1"
+  #     IMAGES: "0"
+  #     POST: "0"
+  #   volumes:
+  #     - /var/run/docker.sock:/var/run/docker.sock:ro
+  #   networks:
+  #     - orchestrator_net
 
 volumes:
   orchestrator_data:

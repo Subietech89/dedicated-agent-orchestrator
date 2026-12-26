@@ -107,3 +107,36 @@ async def create_chat_completion(
         "X-Orchestrator-Model": meta["target_model"],
     }
     return JSONResponse(content=result, headers=headers)
+
+
+@router.post("/images/generations")
+async def create_image_generation(
+    request: Request,
+    principal: Principal = Depends(require_scope(PermissionScope.EXECUTE)),
+) -> Any:
+    container = get_container(request)
+    try:
+        payload = await request.json()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Invalid JSON body") from exc
+    if not isinstance(payload, dict) or not payload.get("prompt"):
+        raise HTTPException(status_code=400, detail="Missing required 'prompt' field")
+    try:
+        result = await container.media.generate(
+            media_type="image",
+            prompt=str(payload["prompt"]),
+            negative_prompt=str(payload.get("negative_prompt", "")),
+            model=payload.get("model"),
+            params={k: v for k, v in payload.items() if k not in ("prompt", "negative_prompt", "model")},
+            project_id=request.headers.get("X-Orchestrator-Project-Id") or None,
+            actor=principal,
+        )
+        return JSONResponse(
+            content={"created": result.get("created", 0), "data": result["data"], "media_id": result["id"]},
+            headers={"X-Orchestrator-Resource-Id": result["resource_id"]},
+        )
+    except RoutingError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"error": {"code": exc.error_code, "message": str(exc)}},
+        ) from exc

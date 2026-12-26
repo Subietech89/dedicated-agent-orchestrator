@@ -8,6 +8,8 @@ export interface ModeStatus {
   last_project_activity_at: string | null;
   changed_by: string;
   changed_at: string;
+  preempted_background_count?: number;
+  idle_seconds_remaining?: number | null;
 }
 
 export interface ResourceRecord {
@@ -218,4 +220,105 @@ export interface BackupRecord {
   schema_version: string;
   label: string;
   created_at: string;
+}
+
+export interface ProjectRecord {
+  id: string;
+  name: string;
+  slug: string;
+  description: string;
+  category: string;
+  workspace_path: string;
+  template_id: string | null;
+  default_model: string | null;
+  continuity_summary: string;
+  last_active_at: string;
+  file_count: number;
+  image_count: number;
+  video_count: number;
+  thread_count: number;
+}
+
+export interface ChatThreadRecord {
+  id: string;
+  project_id: string;
+  title: string;
+  model: string | null;
+  persona: string;
+  updated_at: string;
+}
+
+export interface ChatMessageRecord {
+  id: string;
+  thread_id: string;
+  project_id: string;
+  role: string;
+  content: string;
+  tool_calls: Array<{ name: string; arguments: Record<string, unknown> }>;
+  tool_result: Record<string, unknown>;
+  attachments: string[];
+  model_used: string | null;
+  resource_id: string | null;
+  created_at: string;
+}
+
+export interface ProjectArtifact {
+  id: string;
+  project_id: string;
+  relative_path: string;
+  artifact_type: string;
+  mime_type: string;
+  size_bytes: number;
+  created_by: string;
+  updated_at: string;
+}
+
+export interface BuildTemplateRecord {
+  id: string;
+  name: string;
+  slug: string;
+  stack: string;
+  description: string;
+  source_type: string;
+  structure_manifest: string[];
+  commands: Record<string, string>;
+}
+
+export interface KnowledgeEntry {
+  id: string;
+  category: string;
+  title: string;
+  content: string;
+  tags: string[];
+  source: string;
+  updated_at: string;
+}
+
+export interface ActionProposal {
+  id: string;
+  project_id: string | null;
+  thread_id: string | null;
+  proposed_by: string;
+  action_type: string;
+  target: string;
+  impact_summary: string;
+  command_preview: string;
+  rollback_note: string;
+  status: string;
+  execution_result: string | null;
+  created_at: string;
+}
+
+export interface FailoverBriefing {
+  last_agy_sync: { actor: string; synced_at: string } | null;
+  mode: ModeStatus;
+  unhealthy_resources: ResourceRecord[];
+  docker_proxy: {
+    configured: boolean;
+    containers_count: number;
+    unhealthy_containers: Array<{ id: string; names: string[]; state: string; status: string }>;
+  };
+  pending_proposals: ActionProposal[];
+  recent_incidents: KnowledgeEntry[];
+  active_projects: Array<{ id: string; name: string; continuity_summary: string; last_active_at: string }>;
 }

@@ -70,6 +70,8 @@ class CapabilityReport:
     vision: bool = False
     embeddings: bool = False
     cancellation: bool = False
+    image_generation: bool = False
+    video_generation: bool = False
     discovered_models: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     raw: dict[str, Any] = field(default_factory=dict)
@@ -82,6 +84,8 @@ class CapabilityReport:
             "vision": self.vision,
             "embeddings": self.embeddings,
             "cancellation": self.cancellation,
+            "image_generation": self.image_generation,
+            "video_generation": self.video_generation,
             "discovered_models": list(self.discovered_models),
             "warnings": list(self.warnings),
             "raw": dict(self.raw),
@@ -151,6 +155,24 @@ class ResourceProvider(ABC):
     ) -> AsyncIterator[str]:
         """Yield SSE data lines (OpenAI format) for a streaming completion."""
         yield ""  # pragma: no cover
+
+    async def generate_image(
+        self,
+        payload: dict[str, Any],
+        *,
+        timeout_seconds: float | None = None,
+    ) -> dict[str, Any]:
+        """Optional OpenAI-compatible image generation."""
+        raise UnsupportedOperationError("generate_image", self.provider_type)
+
+    async def generate_video(
+        self,
+        payload: dict[str, Any],
+        *,
+        timeout_seconds: float | None = None,
+    ) -> dict[str, Any]:
+        """Optional async video generation."""
+        raise UnsupportedOperationError("generate_video", self.provider_type)
 
     async def cancel_request(self, request_id: str) -> dict[str, Any]:
         """Optional request cancellation; explicit unsupported response by default."""

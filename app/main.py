@@ -16,6 +16,7 @@ from app import __version__
 from app.api.auth import router as auth_router
 from app.api.control import router as control_router
 from app.api.gateway import router as gateway_router
+from app.api.projects import router as projects_router
 from app.api.resources import router as resources_router
 from app.config import Settings, get_settings
 from app.container import AppContainer
@@ -27,10 +28,15 @@ def create_app(
     settings: Settings | None = None,
     *,
     transport_factory: Any = None,
+    docker_proxy_transport: Any = None,
 ) -> FastAPI:
     cfg = settings or get_settings()
     configure_logging(cfg.log_level, cfg.log_format)
-    container = AppContainer(cfg, transport_factory=transport_factory)
+    container = AppContainer(
+        cfg,
+        transport_factory=transport_factory,
+        docker_proxy_transport=docker_proxy_transport,
+    )
 
     @asynccontextmanager
     async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
@@ -43,7 +49,7 @@ def create_app(
     application = FastAPI(
         title="Dedicated Agent Orchestrator",
         version=__version__,
-        description="Provider-neutral AI orchestration control plane.",
+        description="Provider-neutral AI orchestration control plane & Workspace Studio.",
         lifespan=lifespan,
     )
     application.state.container = container
@@ -72,6 +78,7 @@ def create_app(
     application.include_router(gateway_router)
     application.include_router(resources_router)
     application.include_router(control_router)
+    application.include_router(projects_router)
     application.include_router(mcp_router)
 
     # Serve compiled React dashboard if present

@@ -261,6 +261,80 @@ def create_mock_provider_app(initial_state: MockProviderState | None = None) -> 
             if not stream:
                 state.in_flight = max(0, state.in_flight - 1)
 
+    # Valid 1x1 cyan PNG for offline image generation tests
+    _MOCK_PNG_B64 = (
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    )
+    _MOCK_MP4_BYTES = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom"
+    _comfy_jobs: dict[str, dict[str, Any]] = {}
+
+    @mock_app.post("/v1/images/generations")
+    async def mock_images(
+        request: Request,
+        authorization: str | None = Header(default=None),
+    ) -> JSONResponse:
+        _check_online()
+        _check_auth(authorization)
+        body = await request.json()
+        if state.delay_seconds > 0:
+            await asyncio.sleep(state.delay_seconds)
+        state.request_count += 1
+        return JSONResponse(
+            {
+                "created": int(time.time()),
+                "data": [
+                    {
+                        "b64_json": _MOCK_PNG_B64,
+                        "revised_prompt": str(body.get("prompt", "")),
+                    }
+                ],
+            }
+        )
+
+    @mock_app.get("/system_stats")
+    async def comfy_stats() -> dict[str, Any]:
+        _check_online()
+        return {"system": {"comfyui_version": "mock-1.0"}}
+
+    @mock_app.post("/prompt")
+    async def comfy_prompt(request: Request) -> dict[str, Any]:
+        _check_online()
+        body = await request.json()
+        pid = f"comfy-{uuid.uuid4().hex[:8]}"
+        media_type = body.get("prompt", {}).get("media_type", "image") if isinstance(body.get("prompt"), dict) else "image"
+        ext = "mp4" if media_type == "video" else "png"
+        _comfy_jobs[pid] = {
+            "media_type": media_type,
+            "filename": f"{pid}.{ext}",
+        }
+        return {"prompt_id": pid}
+
+    @mock_app.get("/history/{prompt_id}")
+    async def comfy_history(prompt_id: str) -> dict[str, Any]:
+        job = _comfy_jobs.get(prompt_id)
+        if not job:
+            return {}
+        key = "videos" if job["media_type"] == "video" else "images"
+        return {
+            prompt_id: {
+                "outputs": {
+                    "node_1": {
+                        key: [{"filename": job["filename"], "subfolder": "", "type": "output"}]
+                    }
+                }
+            }
+        }
+
+    @mock_app.get("/view")
+    async def comfy_view(filename: str = "out.png") -> Any:
+        from fastapi.responses import Response
+
+        if filename.endswith(".mp4"):
+            return Response(content=_MOCK_MP4_BYTES, media_type="video/mp4")
+        import base64
+
+        return Response(content=base64.b64decode(_MOCK_PNG_B64), media_type="image/png")
+
     return mock_app
 
 

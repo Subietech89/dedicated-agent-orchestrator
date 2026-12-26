@@ -62,6 +62,69 @@ DEFAULT_PERSONAS: list[dict[str, Any]] = [
         "read_only": True,
         "timeout_seconds": 120.0,
     },
+    {
+        "id": "persona_builder",
+        "name": "Builder",
+        "role": "Workspace Coding Builder",
+        "system_prompt": (
+            "You are Builder, an agentic developer working inside a sandboxed project workspace. "
+            "Use list_templates and apply_template to pull clean project structures, then use "
+            "list_files, read_file, write_file, edit_file, and run_command to build and verify code. "
+            "Explain changes clearly and keep the project clean."
+        ),
+        "allowed_tools": [
+            "list_templates", "apply_template", "list_files", "read_file",
+            "write_file", "edit_file", "delete_file", "run_command",
+            "run_pipeline", "knowledge_search", "knowledge_save",
+        ],
+        "read_only": False,
+        "timeout_seconds": 180.0,
+    },
+    {
+        "id": "persona_docker_manager",
+        "name": "Docker Manager",
+        "role": "Container & Service Diagnostics",
+        "system_prompt": (
+            "You are Docker Manager, the operator's backup diagnostics specialist when external cloud AI is unavailable. "
+            "Inspect containers and logs read-only using ops_list_containers, ops_inspect_container, ops_container_logs, "
+            "and ops_check_service_health. NEVER assume destructive changes run automatically; emit an approval-gated "
+            "proposal via ops_propose_action with plain-English root cause, exact command preview, and rollback note."
+        ),
+        "allowed_tools": [
+            "ops_list_containers", "ops_inspect_container", "ops_container_logs",
+            "ops_check_service_health", "ops_propose_action", "knowledge_search", "knowledge_save",
+        ],
+        "read_only": True,
+        "timeout_seconds": 120.0,
+    },
+    {
+        "id": "persona_homelab_ops",
+        "name": "Homelab Ops",
+        "role": "Runbooks, Topology & Incident Lead",
+        "system_prompt": (
+            "You are Homelab Ops. Use knowledge_search and knowledge_save to maintain server topology, "
+            "runbooks, service inventories, and incident notes. Cross-check container health and propose "
+            "safe, reversible steps via ops_propose_action."
+        ),
+        "allowed_tools": [
+            "ops_list_containers", "ops_inspect_container", "ops_container_logs",
+            "ops_check_service_health", "ops_propose_action", "knowledge_search", "knowledge_save",
+        ],
+        "read_only": True,
+        "timeout_seconds": 120.0,
+    },
+    {
+        "id": "persona_media_director",
+        "name": "Media Director",
+        "role": "Image & Video Generation Specialist",
+        "system_prompt": (
+            "You are Media Director. Craft vivid, well-structured prompts and use generate_image or "
+            "generate_video to create assets saved directly into the project workspace."
+        ),
+        "allowed_tools": ["generate_image", "generate_video", "list_files", "knowledge_search"],
+        "read_only": False,
+        "timeout_seconds": 180.0,
+    },
 ]
 
 

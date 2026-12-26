@@ -427,3 +427,148 @@ th {
   .stat-value { font-size: 1.25rem; }
   .btn-row button { flex: 1 1 auto; }
 }
+
+/* ── Workspace Studio (v0.2.0) ── */
+.view-switcher {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--bg-panel);
+}
+
+.view-switcher button {
+  border: none;
+  border-radius: 0;
+  padding: 0.35rem 0.75rem;
+  font-size: 0.78rem;
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.view-switcher button.active {
+  background: #08202d;
+  color: var(--cyan);
+  font-weight: 700;
+}
+
+.workspace-grid {
+  display: grid;
+  grid-template-columns: 240px 1fr 290px;
+  gap: 0.8rem;
+  min-height: calc(100vh - 150px);
+}
+
+.ws-pane {
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.ws-chat-feed {
+  flex: 1;
+  overflow-y: auto;
+  max-height: 58vh;
+  padding: 0.4rem 0.2rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.chat-msg {
+  padding: 0.65rem 0.8rem;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-panel-alt);
+  font-size: 0.88rem;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.chat-msg.user {
+  align-self: flex-end;
+  max-width: 85%;
+  background: #082230;
+  border-color: #00f0ff66;
+}
+
+.chat-msg.assistant {
+  align-self: flex-start;
+  max-width: 92%;
+}
+
+.chat-msg.tool {
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  background: #070b14;
+  border-style: dashed;
+  color: var(--text-muted);
+}
+
+.proposal-card {
+  background: #231704;
+  border: 1px solid var(--amber);
+  border-radius: 9px;
+  padding: 0.7rem;
+  margin-top: 0.4rem;
+}
+
+.file-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.35rem 0.45rem;
+  border-radius: 6px;
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  cursor: pointer;
+}
+
+.file-item:hover {
+  background: var(--bg-elev);
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(3, 5, 10, 0.82);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+}
+
+.modal-card {
+  width: 100%;
+  max-width: 780px;
+  max-height: 88vh;
+  overflow-y: auto;
+  background: var(--bg-panel);
+  border: 1px solid var(--cyan);
+  border-radius: 12px;
+  padding: 1rem;
+}
+
+.ws-mobile-tabs {
+  display: none;
+  gap: 0.35rem;
+  margin-bottom: 0.6rem;
+}
+
+@media (max-width: 980px) {
+  .workspace-grid {
+    grid-template-columns: 1fr;
+  }
+  .ws-mobile-tabs {
+    display: flex;
+  }
+  .ws-hide-mobile {
+    display: none;
+  }
+}

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, apiFetch } from "./api";
 import { AddResourceWizard } from "./components/AddResourceWizard";
+import { WorkspaceStudio } from "./components/WorkspaceStudio";
 import type {
   AuditRecord,
   BackupRecord,
@@ -55,6 +56,7 @@ export const App: React.FC = () => {
   const [loginPass, setLoginPass] = useState("");
   const [loginErr, setLoginErr] = useState<string | null>(null);
 
+  const [appView, setAppView] = useState<"studio" | "control">("studio");
   const [tab, setTab] = useState<TabId>("overview");
   const [workspaceFilter, setWorkspaceFilter] = useState<string>("");
   const [bannerErr, setBannerErr] = useState<string | null>(null);
@@ -658,45 +660,68 @@ export const App: React.FC = () => {
           </div>
         </div>
         <div className="topbar-controls">
+          <div className="view-switcher">
+            <button className={appView === "studio" ? "active" : ""} onClick={() => setAppView("studio")}>
+              Workspace Studio
+            </button>
+            <button className={appView === "control" ? "active" : ""} onClick={() => setAppView("control")}>
+              Control Plane
+            </button>
+          </div>
           <button
             className={mode?.current_mode === "PROJECT_MODE" ? "mode-project" : "mode-daily"}
             onClick={toggleMode}
+            title={mode?.current_mode === "PROJECT_MODE" ? "Click to mark done and resume Home AI" : "Click to pause Home AI and take full resources"}
           >
-            {mode?.current_mode || "LOADING"}
+            {mode?.current_mode === "PROJECT_MODE"
+              ? `Home AI: PAUSED${mode.idle_seconds_remaining != null ? ` (${mode.idle_seconds_remaining}s)` : ""}${mode.preempted_background_count ? ` · ${mode.preempted_background_count} queued` : ""}`
+              : "Home AI: ACTIVE"}
           </button>
-          <select style={{ width: "auto" }} value={workspaceFilter} onChange={(e) => setWorkspaceFilter(e.target.value)}>
-            <option value="">All Workspaces</option>
-            <option value="[Home]">[Home]</option>
-            <option value="[Work]">[Work]</option>
-          </select>
+          {appView === "control" && (
+            <select style={{ width: "auto" }} value={workspaceFilter} onChange={(e) => setWorkspaceFilter(e.target.value)}>
+              <option value="">All Workspaces</option>
+              <option value="[Home]">[Home]</option>
+              <option value="[Work]">[Work]</option>
+            </select>
+          )}
           <button onClick={refreshAll}>Refresh</button>
           <button onClick={handleLogout}>Logout</button>
         </div>
       </header>
 
-      <nav className="nav-tabs">
-        {([
-          ["overview", "Where We Left Off"],
-          ["resources", "Resources"],
-          ["models", "Models & Aliases"],
-          ["jobs", "Jobs & Queue"],
-          ["pipelines", "Pipelines & Handoffs"],
-          ["schedules", "Schedules"],
-          ["personas", "Personas"],
-          ["logs", "Live Logs"],
-          ["settings", "Auth, Backups & Audit"],
-          ["network", "Network Verify"]
-        ] as Array<[TabId, string]>).map(([id, label]) => (
-          <button key={id} className={`nav-tab ${tab === id ? "active" : ""}`} onClick={() => setTab(id)}>
-            {label}
-          </button>
-        ))}
-      </nav>
+      {appView === "control" && (
+        <nav className="nav-tabs">
+          {([
+            ["overview", "Where We Left Off"],
+            ["resources", "Resources"],
+            ["models", "Models & Aliases"],
+            ["jobs", "Jobs & Queue"],
+            ["pipelines", "Pipelines & Handoffs"],
+            ["schedules", "Schedules"],
+            ["personas", "Personas"],
+            ["logs", "Live Logs"],
+            ["settings", "Auth, Backups & Audit"],
+            ["network", "Network Verify"]
+          ] as Array<[TabId, string]>).map(([id, label]) => (
+            <button key={id} className={`nav-tab ${tab === id ? "active" : ""}`} onClick={() => setTab(id)}>
+              {label}
+            </button>
+          ))}
+        </nav>
+      )}
 
       <main className="main-content">
         {bannerErr && <div className="error-banner">{bannerErr}</div>}
         {bannerOk && <div className="success-banner">{bannerOk}</div>}
 
+        {appView === "studio" ? (
+          <WorkspaceStudio
+            availableModels={availableModels}
+            personas={personas}
+            onRefreshParent={refreshAll}
+          />
+        ) : (
+        <>
         <div className="stat-row">
           <div className="stat-card"><div className="stat-label">Healthy Nodes</div><div className="stat-value" style={{ color: "var(--green)" }}>{healthyCount}/{resources.length}</div></div>
           <div className="stat-card"><div className="stat-label">Available Models</div><div className="stat-value" style={{ color: "var(--cyan)" }}>{availableModels.length}</div></div>
@@ -1300,6 +1325,8 @@ export const App: React.FC = () => {
               <pre className="log-feed" style={{ marginTop: "0.75rem" }}>{JSON.stringify(netResult, null, 2)}</pre>
             )}
           </div>
+        )}
+        </>
         )}
       </main>
     </div>

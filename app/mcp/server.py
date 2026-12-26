@@ -7,6 +7,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 
+from app import __version__
 from app.api.deps import get_container
 from app.container import AppContainer
 from app.mcp.tools import TOOLS
@@ -70,7 +71,7 @@ async def mcp_endpoint(request: Request) -> dict[str, Any]:
             req_id,
             {
                 "protocolVersion": MCP_PROTOCOL_VERSION,
-                "serverInfo": {"name": "dedicated-agent-orchestrator-mcp", "version": "0.1.0"},
+                "serverInfo": {"name": "dedicated-agent-orchestrator-mcp", "version": __version__},
                 "capabilities": {"tools": {"listChanged": False}},
             },
         )

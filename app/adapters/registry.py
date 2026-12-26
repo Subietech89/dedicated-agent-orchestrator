@@ -6,6 +6,7 @@ import httpx
 
 from app.adapters.base import ProviderConfig, ResourceProvider
 from app.adapters.cloud import AnthropicAdapter, GeminiAdapter, OpenAIAdapter
+from app.adapters.comfyui import ComfyUIAdapter
 from app.adapters.lmstudio import LMStudioAdapter
 from app.adapters.localai import LocalAIAdapter
 from app.adapters.ollama import OllamaAdapter
@@ -16,6 +17,7 @@ _BUILTIN_ADAPTERS: dict[str, type[ResourceProvider]] = {
     "ollama": OllamaAdapter,
     "lmstudio": LMStudioAdapter,
     "openai_compatible": OpenAICompatibleAdapter,
+    "comfyui": ComfyUIAdapter,
     "openai": OpenAIAdapter,
     "anthropic": AnthropicAdapter,
     "gemini": GeminiAdapter,
@@ -57,6 +59,6 @@ class AdapterRegistry:
         cls = self._adapters.get(key)
         if cls is None:
             raise ValueError(f"Unsupported provider type: {config.provider_type!r}")
-        if issubclass(cls, OpenAICompatibleAdapter):
-            return cls(config, transport=transport)
+        if issubclass(cls, (OpenAICompatibleAdapter, ComfyUIAdapter)):
+            return cls(config, transport=transport)  # type: ignore[call-arg]
         return cls(config)

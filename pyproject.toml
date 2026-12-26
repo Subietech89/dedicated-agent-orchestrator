@@ -4,10 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dedicated-agent-orchestrator"
-version = "0.1.0"
-description = "Provider-neutral AI orchestration control plane for local, remote, self-hosted, and cloud compute resources."
+version = "0.2.0"
+description = "Provider-neutral AI orchestration control plane and Workspace Studio for local, remote, self-hosted, and cloud compute resources."
 readme = "README.md"
-license = { text = "MIT" }
+license = "MIT"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115.0,<1.0.0",
@@ -19,6 +19,7 @@ dependencies = [
     "pyyaml>=6.0.2,<7.0.0",
     "croniter>=3.0.0,<7.0.0",
     "cryptography>=43.0.0,<47.0.0",
+    "python-multipart>=0.0.12,<1.0.0",
 ]
 
 [project.optional-dependencies]

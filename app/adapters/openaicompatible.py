@@ -250,6 +250,33 @@ class OpenAICompatibleAdapter(ResourceProvider):
         except httpx.HTTPError as exc:
             raise ProviderError(f"Streaming error: {exc}", error_code="network_error") from exc
 
+    async def generate_image(
+        self,
+        payload: dict[str, Any],
+        *,
+        timeout_seconds: float | None = None,
+    ) -> dict[str, Any]:
+        timeout = timeout_seconds or self.config.timeout_seconds
+        try:
+            resp = await asyncio.wait_for(
+                self._get_client().post(
+                    "/v1/images/generations",
+                    json=payload,
+                    timeout=timeout,
+                ),
+                timeout=timeout,
+            )
+        except (TimeoutError, httpx.TimeoutException) as exc:
+            raise ProviderError("Image generation timed out", error_code="timeout") from exc
+        except httpx.HTTPError as exc:
+            raise ProviderError(f"Image generation error: {exc}", error_code="network_error") from exc
+
+        self._raise_for_status(resp)
+        data = resp.json()
+        if not isinstance(data, dict):
+            raise ProviderError("Invalid image generation response format", retryable=False)
+        return data
+
     def _raise_for_status(self, resp: httpx.Response) -> None:
         if resp.status_code < 400:
             return

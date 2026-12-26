@@ -110,7 +110,8 @@ async def test_migration_backup_restore_and_abort_on_backup_failure(tmp_path: Pa
     await db.initialize()
     applied = await db.migrate()
     assert "0001" in applied
-    assert await db.current_schema_version() == "0001"
+    assert "0002" in applied
+    assert await db.current_schema_version() == "0002"
 
     await db.save(
         "settings",

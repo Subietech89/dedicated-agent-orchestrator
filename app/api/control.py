@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
+from app import __version__
 from app.api.deps import get_container, require_scope
 from app.safety.policies import InfrastructureGuardrail
 from app.schemas import (
@@ -41,7 +42,7 @@ async def get_status(
     pipelines = await container.pipelines.list_pipelines(limit=25)
     return {
         "status": "ok",
-        "version": "0.1.0",
+        "version": __version__,
         "mode": mode,
         "resources": {
             "total": len(resources),

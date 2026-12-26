@@ -1,4 +1,4 @@
-"""Application service container wiring all provider-neutral components together."""
+"""Application service container wiring all provider-neutral & Workspace Studio components."""
 
 from __future__ import annotations
 
@@ -13,8 +13,11 @@ from app.database.sqlite import SQLitePersistenceBackend
 from app.gateway.router import DeterministicRouter
 from app.gateway.service import GatewayService
 from app.jobs.service import JobService
+from app.media.service import MediaService
 from app.models.service import ModelRegistryService
 from app.modes.controller import ModeController
+from app.ops.diagnostics import OpsDiagnosticsService
+from app.ops.knowledge import KnowledgeService
 from app.pipelines.personas import PersonaService
 from app.pipelines.runner import PipelineRunner
 from app.resources.monitor import HealthMonitor
@@ -23,13 +26,22 @@ from app.safety.crypto import SecretCipher
 from app.safety.policies import CloudRoutingPolicy
 from app.safety.redaction import get_redactor
 from app.schedules.scheduler import SchedulerService
+from app.templates.service import TemplateService
 from app.workers.events import EventBus
+from app.workspaces.agent import WorkspaceAgentRuntime
+from app.workspaces.files import WorkspaceFileManager
 
 
 class AppContainer:
     """Owns lifecycle and dependency wiring for the entire orchestrator control plane."""
 
-    def __init__(self, settings: Settings, *, transport_factory: Any = None) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        transport_factory: Any = None,
+        docker_proxy_transport: Any = None,
+    ) -> None:
         self.settings = settings
         get_redactor().register(settings.secret_key)
 
@@ -100,6 +112,46 @@ class AppContainer:
             self.audit,
             self.events,
         )
+        self.workspace_files = WorkspaceFileManager(self.db, settings.workspaces_dir)
+        self.templates = TemplateService(
+            self.db,
+            settings.scaffolds_dir,
+            self.audit,
+            git_allowlist=settings.template_git_allowlist_items,
+        )
+        self.knowledge = KnowledgeService(self.db, self.audit)
+        self.ops = OpsDiagnosticsService(
+            self.db,
+            self.audit,
+            self.events,
+            docker_proxy_url=settings.docker_proxy_url,
+            allow_approved_actions=settings.allow_approved_ops_actions,
+            transport=docker_proxy_transport,
+        )
+        self.media = MediaService(
+            self.resources,
+            self.router,
+            self.workspace_files,
+            self.mode,
+            self.events,
+            default_queue_timeout=settings.queue_timeout_seconds,
+        )
+        self.workspace_agent = WorkspaceAgentRuntime(
+            db=self.db,
+            files=self.workspace_files,
+            templates=self.templates,
+            gateway=self.gateway,
+            media=self.media,
+            personas=self.personas,
+            pipelines=self.pipelines,
+            knowledge=self.knowledge,
+            ops=self.ops,
+            mode=self.mode,
+            audit=self.audit,
+            events=self.events,
+            enable_exec=settings.enable_workspace_exec,
+            exec_allowlist=settings.workspace_exec_allowlist_items,
+        )
 
     async def startup(self) -> None:
         await self.db.initialize()
@@ -109,11 +161,11 @@ class AppContainer:
             self.settings.admin_password,
         )
         await self.personas.seed_defaults()
+        await self.templates.seed_builtins()
         await self.mode.initialize()
-        # Recover orphaned RUNNING jobs & pipelines from prior crash/restart
+        self.workspace_files.root_dir.mkdir(parents=True, exist_ok=True)
         await self.jobs.recover_on_startup()
         await self.pipelines.recover_on_startup()
-        # Seed default [Home] and [Work] workspaces
         for ws_id, name, tag, allow_cloud in (
             ("ws_home", "Home", "[Home]", 0),
             ("ws_work", "Work", "[Work]", 0),

@@ -29,6 +29,8 @@ services:
       ORCHESTRATOR_COOKIE_SECURE: "false"
       ORCHESTRATOR_DATABASE_PATH: /data/orchestrator-dev.db
       ORCHESTRATOR_BACKUP_DIR: /data/backups
+      ORCHESTRATOR_WORKSPACES_DIR: /data/workspaces
+      ORCHESTRATOR_ENABLE_WORKSPACE_EXEC: "true"
       ORCHESTRATOR_ALLOW_CLOUD_PROVIDERS: "false"
       ORCHESTRATOR_LOG_FORMAT: text
     volumes:

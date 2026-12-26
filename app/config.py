@@ -54,6 +54,17 @@ class Settings(BaseSettings):
     # Mode controller
     mode_grace_period_seconds: int = Field(default=300, ge=0)
 
+    # Workspaces, build blueprints, and optional read-only Docker proxy ops
+    workspaces_dir: str = Field(default="./data/workspaces")
+    scaffolds_dir: str = Field(default="./scaffolds")
+    enable_workspace_exec: bool = Field(default=False)
+    workspace_exec_allowlist: str = Field(
+        default="pytest,python,python3,npm,node,npx,ruff,mypy,ls,cat,grep,find,git"
+    )
+    template_git_allowlist: str = Field(default="")
+    docker_proxy_url: str = Field(default="")
+    allow_approved_ops_actions: bool = Field(default=False)
+
     # Guardrails
     allow_cloud_providers: bool = Field(default=False)
     callback_allowlist: str = Field(default="")
@@ -80,6 +91,30 @@ class Settings(BaseSettings):
     @property
     def callback_allowlist_items(self) -> list[str]:
         return [item.strip().lower() for item in self.callback_allowlist.split(",") if item.strip()]
+
+    @property
+    def workspace_exec_allowlist_items(self) -> set[str]:
+        return {
+            item.strip().lower()
+            for item in self.workspace_exec_allowlist.split(",")
+            if item.strip()
+        }
+
+    @property
+    def template_git_allowlist_items(self) -> list[str]:
+        return [
+            item.strip().lower()
+            for item in self.template_git_allowlist.split(",")
+            if item.strip()
+        ]
+
+    @property
+    def workspaces_path(self) -> Path:
+        return Path(self.workspaces_dir)
+
+    @property
+    def scaffolds_path(self) -> Path:
+        return Path(self.scaffolds_dir)
 
     @property
     def db_file(self) -> Path:

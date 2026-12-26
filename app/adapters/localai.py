@@ -69,4 +69,5 @@ class LocalAIAdapter(OpenAICompatibleAdapter):
         report = await super().get_capabilities()
         report.provider_type = self.provider_type
         report.embeddings = True
+        report.image_generation = True
         return report

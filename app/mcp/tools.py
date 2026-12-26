@@ -150,6 +150,49 @@ async def _retry_pipeline_step(c: AppContainer, p: Principal, args: dict[str, An
     )
 
 
+async def _list_projects(c: AppContainer, p: Principal, args: dict[str, Any]) -> dict[str, Any]:
+    return {"projects": await c.workspace_agent.list_projects()}
+
+
+async def _save_knowledge(c: AppContainer, p: Principal, args: dict[str, Any]) -> dict[str, Any]:
+    return await c.knowledge.save_entry(
+        {
+            "category": args.get("category", "runbook"),
+            "title": args["title"],
+            "content": args["content"],
+            "tags": args.get("tags", []),
+            "project_id": args.get("project_id"),
+            "source": "mcp",
+        },
+        actor=p,
+    )
+
+
+async def _search_knowledge(c: AppContainer, p: Principal, args: dict[str, Any]) -> dict[str, Any]:
+    return {"entries": await c.knowledge.search(str(args["query"]), limit=int(args.get("limit", 8)))}
+
+
+async def _list_containers(c: AppContainer, p: Principal, args: dict[str, Any]) -> dict[str, Any]:
+    return await c.ops.list_containers()
+
+
+async def _get_failover_briefing(c: AppContainer, p: Principal, args: dict[str, Any]) -> dict[str, Any]:
+    resources = await c.resources.list_resources()
+    containers = await c.ops.list_containers()
+    return {
+        "last_agy_sync": await c.knowledge.get_last_sync(),
+        "mode": await c.mode.get_mode(),
+        "unhealthy_resources": [r["id"] for r in resources if r["state"] in ("UNAVAILABLE", "DEGRADED")],
+        "unhealthy_containers": [ct for ct in containers.get("containers", []) if ct.get("state") != "running"],
+        "pending_proposals": await c.ops.list_proposals(status="PENDING"),
+        "recent_incidents": await c.knowledge.list_entries(category="incident", limit=5),
+        "active_projects": [
+            {"id": pr["id"], "name": pr["name"], "continuity_summary": pr["continuity_summary"]}
+            for pr in (await c.workspace_agent.list_projects())[:6]
+        ],
+    }
+
+
 TOOLS: dict[str, MCPToolDef] = {
     t.name: t
     for t in [
@@ -383,6 +426,80 @@ TOOLS: dict[str, MCPToolDef] = {
             },
             return_description="Updated pipeline record queued for retry",
             handler=_retry_pipeline_step,
+        ),
+        MCPToolDef(
+            name="orchestrator.list_projects",
+            version="1.0",
+            description="List all Workspace Studio projects and their continuity summaries.",
+            access="read",
+            required_scope=PermissionScope.READ,
+            idempotent=True,
+            requires_confirmation=False,
+            input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+            return_description="List of project records",
+            handler=_list_projects,
+        ),
+        MCPToolDef(
+            name="orchestrator.save_knowledge",
+            version="1.0",
+            description="Mirror server topology, service inventory, runbook, decision, or incident notes into Brain Memory (also updates last agy sync timestamp).",
+            access="write",
+            required_scope=PermissionScope.EXECUTE,
+            idempotent=False,
+            requires_confirmation=False,
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "category": {"type": "string", "enum": ["topology", "service_inventory", "runbook", "incident", "decision", "handoff"]},
+                    "title": {"type": "string"},
+                    "content": {"type": "string"},
+                    "tags": {"type": "array", "items": {"type": "string"}},
+                    "project_id": {"type": "string"},
+                },
+                "required": ["title", "content"],
+            },
+            return_description="Saved knowledge entry record",
+            handler=_save_knowledge,
+        ),
+        MCPToolDef(
+            name="orchestrator.search_knowledge",
+            version="1.0",
+            description="Search persistent Brain Memory entries.",
+            access="read",
+            required_scope=PermissionScope.READ,
+            idempotent=True,
+            requires_confirmation=False,
+            input_schema={
+                "type": "object",
+                "properties": {"query": {"type": "string"}, "limit": {"type": "integer"}},
+                "required": ["query"],
+            },
+            return_description="Matching knowledge entries",
+            handler=_search_knowledge,
+        ),
+        MCPToolDef(
+            name="orchestrator.list_containers",
+            version="1.0",
+            description="Read-only container listing via configured Docker Socket Proxy.",
+            access="read",
+            required_scope=PermissionScope.READ,
+            idempotent=True,
+            requires_confirmation=False,
+            input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+            return_description="Container status list or proxy configuration notice",
+            handler=_list_containers,
+        ),
+        MCPToolDef(
+            name="orchestrator.get_failover_briefing",
+            version="1.0",
+            description="Return failover continuity briefing: last agy sync, unhealthy nodes/containers, pending proposals, incidents, and active projects.",
+            access="read",
+            required_scope=PermissionScope.READ,
+            idempotent=True,
+            requires_confirmation=False,
+            input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+            return_description="Failover briefing object",
+            handler=_get_failover_briefing,
         ),
     ]
 }

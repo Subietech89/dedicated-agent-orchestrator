@@ -1,4 +1,4 @@
-"""Persisted mode controller managing DAILY_SCHEDULE and PROJECT_MODE (Section 16)."""
+"""Persisted mode controller managing DAILY_SCHEDULE, PROJECT_MODE, true preemption & auto-resume (Section 16)."""
 
 from __future__ import annotations
 
@@ -16,10 +16,11 @@ from app.workers.events import EventBus
 logger = logging.getLogger(__name__)
 
 _SINGLETON_ID = "default"
+PREEMPT_REASON = "preempted_by_project_mode"
 
 
 class ModeController:
-    """Persists mode transitions, supports manual override, and auto-returns after idle grace period."""
+    """Persists mode transitions, preempts background work during PROJECT_MODE, and auto-resumes when idle."""
 
     def __init__(
         self,
@@ -39,7 +40,7 @@ class ModeController:
     async def initialize(self) -> dict[str, Any]:
         existing = await self.db.get("system_mode", _SINGLETON_ID)
         if existing is not None:
-            return self._deserialize(existing)
+            return await self._enrich(self._deserialize(existing))
         now = utc_now_iso()
         record = {
             "id": _SINGLETON_ID,
@@ -53,13 +54,78 @@ class ModeController:
             "updated_at": now,
         }
         await self.db.save("system_mode", record)
-        return self._deserialize(record)
+        return await self._enrich(self._deserialize(record))
 
     async def get_mode(self) -> dict[str, Any]:
         row = await self.db.get("system_mode", _SINGLETON_ID)
         if row is None:
             return await self.initialize()
-        return self._deserialize(row)
+        return await self._enrich(self._deserialize(row))
+
+    async def _enrich(self, mode: dict[str, Any]) -> dict[str, Any]:
+        preempted_row = await self.db.fetch_one(
+            "SELECT COUNT(*) AS cnt FROM jobs WHERE workload_class = 'background' AND state = ? AND error_text = ?",
+            (JobState.PAUSED.value, PREEMPT_REASON),
+        )
+        mode["preempted_background_count"] = int(preempted_row["cnt"]) if preempted_row else 0
+        idle_remaining: int | None = None
+        if mode["current_mode"] == OrchestratorMode.PROJECT_MODE.value and not mode["manual_override"]:
+            last_act_str = mode.get("last_project_activity_at") or mode.get("changed_at")
+            if last_act_str:
+                try:
+                    last_act = datetime.fromisoformat(str(last_act_str))
+                    elapsed = (datetime.now(UTC) - last_act).total_seconds()
+                    idle_remaining = max(0, int(float(mode["grace_period_seconds"]) - elapsed))
+                except ValueError:
+                    idle_remaining = None
+        mode["idle_seconds_remaining"] = idle_remaining
+        return mode
+
+    async def _preempt_background_jobs(self, *, actor: Principal | str) -> int:
+        rows = await self.db.fetch_all(
+            "SELECT id FROM jobs WHERE workload_class = 'background' AND state = ?",
+            (JobState.QUEUED.value,),
+        )
+        if not rows:
+            return 0
+        now = utc_now_iso()
+        await self.db.execute(
+            "UPDATE jobs SET state = ?, error_text = ?, updated_at = ? WHERE workload_class = 'background' AND state = ?",
+            (JobState.PAUSED.value, PREEMPT_REASON, now, JobState.QUEUED.value),
+        )
+        count = len(rows)
+        await self.events.publish("mode.background_preempted", {"count": count, "reason": PREEMPT_REASON})
+        await self.audit.record(
+            action="mode.preempt_background",
+            actor=actor,
+            target_type="jobs",
+            target_id="background_queue",
+            details={"count": count},
+        )
+        return count
+
+    async def _resume_preempted_background_jobs(self, *, actor: Principal | str) -> int:
+        rows = await self.db.fetch_all(
+            "SELECT id FROM jobs WHERE workload_class = 'background' AND state = ? AND error_text = ?",
+            (JobState.PAUSED.value, PREEMPT_REASON),
+        )
+        if not rows:
+            return 0
+        now = utc_now_iso()
+        await self.db.execute(
+            "UPDATE jobs SET state = ?, error_text = NULL, updated_at = ? WHERE workload_class = 'background' AND state = ? AND error_text = ?",
+            (JobState.QUEUED.value, now, JobState.PAUSED.value, PREEMPT_REASON),
+        )
+        count = len(rows)
+        await self.events.publish("mode.background_resumed", {"count": count})
+        await self.audit.record(
+            action="mode.resume_background",
+            actor=actor,
+            target_type="jobs",
+            target_id="background_queue",
+            details={"count": count},
+        )
+        return count
 
     async def set_mode(
         self,
@@ -96,7 +162,13 @@ class ModeController:
             "updated_at": now,
         }
         await self.db.save("system_mode", record)
-        result = self._deserialize(record)
+
+        if target == OrchestratorMode.PROJECT_MODE:
+            await self._preempt_background_jobs(actor=actor)
+        elif target == OrchestratorMode.DAILY_SCHEDULE:
+            await self._resume_preempted_background_jobs(actor=actor)
+
+        result = await self._enrich(self._deserialize(record))
         await self.audit.record(
             action="mode.change",
             actor=actor,
@@ -108,6 +180,7 @@ class ModeController:
                 "manual_override": bool(override_flag),
                 "grace_period_seconds": grace,
                 "reason": record["reason"],
+                "preempted_background_count": result["preempted_background_count"],
             },
         )
         await self.events.publish("mode.changed", result)
@@ -133,6 +206,9 @@ class ModeController:
             "UPDATE system_mode SET last_project_activity_at = ?, updated_at = ? WHERE id = ?",
             (now, now, _SINGLETON_ID),
         )
+        # Ensure any newly queued background jobs are also preempted while active
+        if current["current_mode"] == OrchestratorMode.PROJECT_MODE.value:
+            await self._preempt_background_jobs(actor=actor)
         return await self.get_mode()
 
     async def allows_background_work(self) -> bool:

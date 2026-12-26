@@ -118,6 +118,7 @@ export const AddResourceWizard: React.FC<Props> = ({ credentialRefs = [], onClos
             <option value="ollama">Ollama (LAN / Remote Private / Gaming PC)</option>
             <option value="lmstudio">LM Studio</option>
             <option value="openai_compatible">Generic OpenAI-compatible HTTP</option>
+            <option value="comfyui">ComfyUI (Image & Video Workflows)</option>
             <option value="openai">OpenAI (cloud — opt-in required)</option>
             <option value="anthropic">Anthropic native Messages API (cloud — opt-in required)</option>
             <option value="gemini">Gemini (cloud — opt-in required)</option>

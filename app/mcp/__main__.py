@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 import uvicorn
 from fastapi import FastAPI
 
+from app import __version__
 from app.config import get_settings
 from app.container import AppContainer
 from app.mcp.server import router as mcp_router
@@ -28,7 +29,7 @@ def build_standalone_mcp_app() -> FastAPI:
 
     mcp_app = FastAPI(
         title="Dedicated Agent Orchestrator MCP Server",
-        version="0.1.1",
+        version=__version__,
         lifespan=lifespan,
     )
     mcp_app.state.container = container

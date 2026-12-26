@@ -54,6 +54,9 @@ def test_settings(tmp_path: Path) -> Settings:
         queue_timeout_seconds=1.5,
         request_timeout_seconds=5.0,
         mode_grace_period_seconds=0,
+        workspaces_dir=str(tmp_path / "workspaces"),
+        scaffolds_dir=str(Path(__file__).resolve().parent.parent / "scaffolds"),
+        enable_workspace_exec=True,
         frontend_dist_dir=str(tmp_path / "no-dist"),
     )
 

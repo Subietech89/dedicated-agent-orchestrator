@@ -138,7 +138,7 @@ async def test_mcp_all_14_tools_and_audit(app_client: tuple[Any, httpx.AsyncClie
     tools_resp = await client.post("/mcp", headers=headers, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
     assert tools_resp.status_code == 200
     tools = tools_resp.json()["result"]["tools"]
-    assert len(tools) == 14
+    assert len(tools) == 19
 
     # Call get_status and set_mode
     status_call = await client.post(
