@@ -1,0 +1,24 @@
+# Example Sequential Multi-Agent Pipeline
+name: "Feature Vertical Slice"
+workspace: "[Home]"
+priority: 80
+allow_cloud: false
+brief: |
+  Design, implement, review, and test a small provider-neutral adapter feature.
+steps:
+  - name: Architect
+    persona: Architect
+    requires_human_approval: false
+    max_retries: 1
+  - name: Coder
+    persona: Coder
+    requires_human_approval: false
+    max_retries: 1
+  - name: Reviewer
+    persona: Reviewer
+    requires_human_approval: true
+    max_retries: 1
+  - name: Tester
+    persona: Tester
+    requires_human_approval: false
+    max_retries: 1

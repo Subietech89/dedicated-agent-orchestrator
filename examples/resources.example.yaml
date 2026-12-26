@@ -1,0 +1,32 @@
+# Example Resource Definitions (no secrets — use credential refs!)
+resources:
+  - id: node-1-localai
+    display_name: "Node 1 — Always-on LocalAI (RX 7700 XT)"
+    provider_type: localai
+    base_url: "http://localai:8080"
+    health_url: "/readyz"
+    network_location: local_docker
+    tls_verify: true
+    declared_vram_gb: 12
+    is_gpu: true
+    priority: 50
+    max_concurrent_requests: 1
+    gpu_slot_limit: 1
+    background_eligible: true
+    project_eligible: true
+    tags: ["fallback", "rx7700xt", "always-on"]
+
+  - id: node-2-gaming-pc
+    display_name: "Node 2 — Opportunistic Gaming PC"
+    provider_type: ollama
+    base_url: "http://gaming-pc.tailnet:11434"
+    health_url: "/api/version"
+    network_location: tailscale
+    tls_verify: true
+    is_gpu: true
+    priority: 90
+    max_concurrent_requests: 1
+    gpu_slot_limit: 1
+    background_eligible: true
+    project_eligible: true
+    tags: ["opportunistic", "gaming-pc"]

@@ -1,0 +1,25 @@
+services:
+  orchestrator-staging:
+    image: dedicated-agent-orchestrator:${ORCHESTRATOR_IMAGE_TAG:-0.1.0}
+    container_name: orchestrator-staging
+    restart: unless-stopped
+    env_file:
+      - .env.staging
+    environment:
+      ORCHESTRATOR_ENV: staging
+      ORCHESTRATOR_DATABASE_PATH: /data/orchestrator-staging.db
+      ORCHESTRATOR_BACKUP_DIR: /data/backups
+    volumes:
+      - orchestrator_staging_data:/data
+    ports:
+      - "127.0.0.1:8002:8000"
+    networks:
+      - staging_net
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  orchestrator_staging_data:
+
+networks:
+  staging_net:

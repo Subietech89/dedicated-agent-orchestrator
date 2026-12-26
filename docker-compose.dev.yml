@@ -1,0 +1,43 @@
+services:
+  orchestrator:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: orchestrator-dev
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+    environment:
+      ORCHESTRATOR_ENV: development
+      ORCHESTRATOR_SECRET_KEY: dev-only-secret-key-do-not-use-in-prod-123456
+      ORCHESTRATOR_ADMIN_USERNAME: admin
+      ORCHESTRATOR_ADMIN_PASSWORD: dev-admin-password
+      ORCHESTRATOR_COOKIE_SECURE: "false"
+      ORCHESTRATOR_DATABASE_PATH: /data/orchestrator-dev.db
+      ORCHESTRATOR_BACKUP_DIR: /data/backups
+      ORCHESTRATOR_ALLOW_CLOUD_PROVIDERS: "false"
+      ORCHESTRATOR_LOG_FORMAT: text
+    volumes:
+      - ./app:/app/app
+      - orchestrator_dev_data:/data
+    ports:
+      - "8000:8000"
+    depends_on:
+      - mock-provider
+    networks:
+      - dev_net
+
+  mock-provider:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: orchestrator-mock-provider
+    command: ["uvicorn", "app.workers.mock_provider:app", "--host", "0.0.0.0", "--port", "8081"]
+    ports:
+      - "8081:8081"
+    networks:
+      - dev_net
+
+volumes:
+  orchestrator_dev_data:
+
+networks:
+  dev_net:
