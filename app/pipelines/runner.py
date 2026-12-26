@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import uuid
 from typing import Any
 
 from app.audit.service import AuditService
+from app.callbacks.base import CallbackProvider
 from app.database.sqlite import SQLitePersistenceBackend
 from app.gateway.service import GatewayService
 from app.logging import pipeline_id_var
@@ -16,6 +18,8 @@ from app.pipelines.personas import PersonaService
 from app.safety.redaction import get_redactor
 from app.schemas import PipelineState, Principal, utc_now_iso, validate_pipeline_transition
 from app.workers.events import EventBus
+
+logger = logging.getLogger(__name__)
 
 
 def _parse_handoff_output(raw_text: str, step_name: str) -> dict[str, Any]:
@@ -67,6 +71,8 @@ class PipelineRunner:
         mode: ModeController,
         audit: AuditService,
         events: EventBus,
+        *,
+        callbacks: CallbackProvider | None = None,
     ) -> None:
         self.db = db
         self.gateway = gateway
@@ -74,6 +80,7 @@ class PipelineRunner:
         self.mode = mode
         self.audit = audit
         self.events = events
+        self.callbacks = callbacks
         self._active_tasks: dict[str, asyncio.Task[dict[str, Any]]] = {}
 
     async def recover_on_startup(self) -> int:
@@ -124,6 +131,15 @@ class PipelineRunner:
         default_model = data.get("model")
         actor_name = actor.name if isinstance(actor, Principal) else actor
 
+        raw_callback = data.get("callback_url")
+        callback_url: str | None = None
+        if raw_callback is not None and str(raw_callback).strip():
+            candidate = str(raw_callback).strip()
+            if self.callbacks is not None:
+                callback_url = self.callbacks.validate_destination(candidate)
+            else:
+                callback_url = candidate
+
         record = {
             "id": pipeline_id,
             "name": str(data["name"]).strip(),
@@ -134,6 +150,7 @@ class PipelineRunner:
             "current_step_index": 0,
             "total_steps": len(steps_input),
             "allow_cloud": 1 if data.get("allow_cloud", False) else 0,
+            "callback_url": callback_url,
             "summary": None,
             "error_text": None,
             "metadata_json": json.dumps(get_redactor().redact_value(data.get("metadata", {}))),
@@ -383,6 +400,9 @@ class PipelineRunner:
                     (PipelineState.SUCCEEDED.value, summary["text"], now, now, pipeline_id),
                 )
                 await self.events.publish("pipeline.succeeded", {"pipeline_id": pipeline_id, "summary": summary["text"]})
+                succeeded_pipe = await self.get_pipeline(pipeline_id)
+                if succeeded_pipe is not None:
+                    await self._dispatch_callback(succeeded_pipe, PipelineState.SUCCEEDED)
 
             final = await self.get_pipeline(pipeline_id)
             assert final is not None
@@ -398,6 +418,37 @@ class PipelineRunner:
             (PipelineState.FAILED.value, error_text, summary["text"], now, now, pipeline_id),
         )
         await self.events.publish("pipeline.failed", {"pipeline_id": pipeline_id, "error": error_text})
+        failed_pipe = await self.get_pipeline(pipeline_id)
+        if failed_pipe is not None:
+            await self._dispatch_callback(failed_pipe, PipelineState.FAILED)
+
+    async def _dispatch_callback(self, pipe: dict[str, Any], target_state: PipelineState) -> None:
+        callback_url = pipe.get("callback_url")
+        if not callback_url or self.callbacks is None:
+            return
+        event_type = f"pipeline.{target_state.value.lower()}"
+        payload = {
+            "event": event_type,
+            "pipeline_id": pipe["id"],
+            "name": pipe.get("name"),
+            "workspace": pipe.get("workspace"),
+            "state": pipe["state"],
+            "summary": pipe.get("summary"),
+            "error_text": pipe.get("error_text"),
+            "completed_at": pipe.get("completed_at"),
+            "total_steps": pipe.get("total_steps"),
+        }
+        try:
+            await self.callbacks.send_result(
+                str(callback_url),
+                payload,
+                idempotency_key=f"pipeline:{pipe['id']}:{target_state.value.lower()}",
+                target_type="pipeline",
+                target_id=str(pipe["id"]),
+                event_type=event_type,
+            )
+        except Exception as exc:
+            logger.warning("Failed to dispatch callback for pipeline %s: %s", pipe["id"], exc)
 
     def _build_step_messages(
         self,
@@ -534,6 +585,7 @@ class PipelineRunner:
         await self.events.publish("pipeline.canceled", {"pipeline_id": pipeline_id})
         full = await self.get_pipeline(pipeline_id)
         assert full is not None
+        await self._dispatch_callback(full, PipelineState.CANCELED)
         return full
 
     async def approve_waiting_step(self, pipeline_id: str, *, actor: Principal | str = "system") -> dict[str, Any]:
@@ -705,6 +757,7 @@ class PipelineRunner:
             "current_step_index": int(row.get("current_step_index", 0)),
             "total_steps": int(row.get("total_steps", len(steps))),
             "allow_cloud": bool(row.get("allow_cloud", 0)),
+            "callback_url": row.get("callback_url"),
             "summary": row.get("summary"),
             "error_text": row.get("error_text"),
             "metadata": json.loads(row.get("metadata_json") or "{}"),

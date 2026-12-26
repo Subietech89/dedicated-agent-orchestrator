@@ -67,6 +67,8 @@ _ALLOWED_TABLES = frozenset(
         "sse_events",
         "settings",
         "config_history",
+        "callback_deliveries",
+        "oidc_auth_states",
     }
 )
 

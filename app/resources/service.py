@@ -147,11 +147,13 @@ class ResourceService:
             raise ValueError(f"Unsupported provider type: {provider_type!r}")
 
         base_url = validate_http_url(str(data["base_url"]), allow_private=True)
-        health_url = (
-            validate_http_url(str(data["health_url"]), allow_private=True)
-            if data.get("health_url")
-            else None
-        )
+        raw_health = str(data["health_url"]).strip() if data.get("health_url") else ""
+        if raw_health.startswith("/"):
+            health_url: str | None = raw_health
+        elif raw_health:
+            health_url = validate_http_url(raw_health, allow_private=True)
+        else:
+            health_url = None
         network_loc = NetworkLocation(str(data.get("network_location", "local_docker"))).value
         resource_id = str(data.get("id") or f"res_{uuid.uuid4().hex[:10]}")
         now = utc_now_iso()
@@ -244,7 +246,13 @@ class ResourceService:
             if key == "base_url" and value is not None:
                 row["base_url"] = validate_http_url(str(value), allow_private=True)
             elif key == "health_url":
-                row["health_url"] = validate_http_url(str(value), allow_private=True) if value else None
+                raw_h = str(value).strip() if value else ""
+                if raw_h.startswith("/"):
+                    row["health_url"] = raw_h
+                elif raw_h:
+                    row["health_url"] = validate_http_url(raw_h, allow_private=True)
+                else:
+                    row["health_url"] = None
             elif key == "network_location" and value is not None:
                 row["network_location"] = NetworkLocation(str(value)).value
             elif key in ("tls_verify", "is_gpu", "background_eligible", "project_eligible"):

@@ -1,9 +1,11 @@
 services:
   orchestrator:
-    image: dedicated-agent-orchestrator:${ORCHESTRATOR_IMAGE_TAG:-0.2.0}
+    image: dedicated-agent-orchestrator:${ORCHESTRATOR_IMAGE_TAG:-0.3.0}
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        INCLUDE_NODE: ${ORCHESTRATOR_INCLUDE_NODE:-false}
     container_name: orchestrator
     restart: unless-stopped
     env_file:

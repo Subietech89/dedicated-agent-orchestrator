@@ -1,5 +1,5 @@
-# Stage 1: Build React/Vite dashboard
-FROM node:22-alpine AS frontend-builder
+# Stage 1: Build React/Vite dashboard (Debian Bookworm glibc matches runtime stage)
+FROM node:22-bookworm-slim AS frontend-builder
 WORKDIR /build/frontend
 COPY frontend/package.json frontend/package-lock.json* ./
 RUN if [ -f package-lock.json ]; then npm ci; else npm install; fi
@@ -7,7 +7,7 @@ COPY frontend/ ./
 RUN npm run build
 
 # Stage 2: Python 3.12 runtime (non-root, no Docker socket)
-FROM python:3.12-slim AS runtime
+FROM python:3.12-slim-bookworm AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
@@ -20,6 +20,17 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 RUN apt-get update && \
     apt-get install -y --no-install-recommends git && \
     rm -rf /var/lib/apt/lists/*
+
+# Optional Node.js 22 runtime for JS/TS workspace exec (keep false for minimal image)
+ARG INCLUDE_NODE=false
+RUN --mount=type=bind,from=frontend-builder,source=/usr/local,target=/mnt/node \
+    if [ "$INCLUDE_NODE" = "true" ]; then \
+      cp -a /mnt/node/bin/node /usr/local/bin/node && \
+      cp -a /mnt/node/lib/node_modules /usr/local/lib/node_modules && \
+      ln -sf /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && \
+      ln -sf /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx && \
+      node --version && npm --version; \
+    fi
 
 WORKDIR /app
 

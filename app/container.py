@@ -7,12 +7,15 @@ from typing import Any
 from app.adapters.registry import AdapterRegistry
 from app.audit.service import AuditService
 from app.auth.local import LocalIdentityProvider
+from app.auth.oidc import OIDCProvider
 from app.callbacks.base import HttpCallbackProvider
 from app.config import Settings
+from app.config_io.service import ConfigImportService
 from app.database.sqlite import SQLitePersistenceBackend
 from app.gateway.router import DeterministicRouter
 from app.gateway.service import GatewayService
 from app.jobs.service import JobService
+from app.jobs.worker import JobWorker
 from app.media.service import MediaService
 from app.models.service import ModelRegistryService
 from app.modes.controller import ModeController
@@ -41,9 +44,13 @@ class AppContainer:
         *,
         transport_factory: Any = None,
         docker_proxy_transport: Any = None,
+        callback_transport: Any = None,
+        oidc_transport: Any = None,
     ) -> None:
         self.settings = settings
         get_redactor().register(settings.secret_key)
+        get_redactor().register(settings.callback_secret)
+        get_redactor().register(settings.oidc_client_secret)
 
         self.db = SQLitePersistenceBackend(
             settings.database_path,
@@ -62,14 +69,23 @@ class AppContainer:
             max_failures=settings.auth_max_failures,
             window_seconds=settings.auth_window_seconds,
         )
+        self.oidc = OIDCProvider(
+            self.db,
+            self.identity,
+            settings,
+            transport=oidc_transport,
+        )
         self.registry = AdapterRegistry()
         self.cloud_policy = CloudRoutingPolicy(allow_cloud_global=settings.allow_cloud_providers)
-        get_redactor().register(settings.callback_secret)
         self.callbacks = HttpCallbackProvider(
             allowlist=settings.callback_allowlist_items,
             allow_private=settings.allow_private_callbacks,
             callback_secret=settings.callback_secret,
             timeout_seconds=settings.callback_timeout_seconds,
+            transport=callback_transport,
+            db=self.db,
+            audit=self.audit,
+            events=self.events,
         )
         self.resources = ResourceService(
             self.db,
@@ -101,7 +117,13 @@ class AppContainer:
             self.events,
             default_grace_period_seconds=settings.mode_grace_period_seconds,
         )
-        self.jobs = JobService(self.db, self.mode, self.audit, self.events)
+        self.jobs = JobService(
+            self.db,
+            self.mode,
+            self.audit,
+            self.events,
+            callbacks=self.callbacks,
+        )
         self.scheduler = SchedulerService(self.db, self.mode, self.jobs, self.audit, self.events)
         self.personas = PersonaService(self.db)
         self.pipelines = PipelineRunner(
@@ -111,6 +133,24 @@ class AppContainer:
             self.mode,
             self.audit,
             self.events,
+            callbacks=self.callbacks,
+        )
+        self.job_worker = JobWorker(
+            self.db,
+            self.jobs,
+            self.gateway,
+            self.pipelines,
+            self.mode,
+            interval_seconds=settings.job_worker_interval_seconds,
+        )
+        self.config_io = ConfigImportService(
+            self.db,
+            self.resources,
+            self.models,
+            self.personas,
+            self.scheduler,
+            self.pipelines,
+            self.audit,
         )
         self.workspace_files = WorkspaceFileManager(self.db, settings.workspaces_dir)
         self.templates = TemplateService(
@@ -188,12 +228,17 @@ class AppContainer:
                     },
                 )
 
+        if self.settings.bootstrap_config_dir.strip():
+            await self.config_io.import_directory(self.settings.bootstrap_config_dir.strip())
+
         if self.settings.enable_background_tasks:
             await self.health_monitor.start()
             await self.mode.start()
             await self.scheduler.start()
+            await self.job_worker.start()
 
     async def shutdown(self) -> None:
+        await self.job_worker.stop()
         await self.scheduler.stop()
         await self.mode.stop()
         await self.health_monitor.stop()

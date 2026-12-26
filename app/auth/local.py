@@ -162,6 +162,88 @@ class LocalIdentityProvider(IdentityProvider):
         )
         return principal, raw_token
 
+    async def create_or_update_federated_session(
+        self,
+        *,
+        provider: str,
+        external_subject: str,
+        username_hint: str,
+        display_name: str,
+        scopes: list[PermissionScope],
+    ) -> tuple[Principal, str]:
+        """Upsert a federated SSO user and issue a standard orchestrator session cookie token."""
+        user = await self.db.fetch_one(
+            "SELECT * FROM users WHERE identity_provider = ? AND external_subject = ?",
+            (provider, external_subject),
+        )
+        now_dt = datetime.now(UTC)
+        now_iso = now_dt.isoformat()
+        scopes_json = json.dumps([s.value for s in scopes])
+
+        if user is not None:
+            if int(user["enabled"]) != 1:
+                raise PermissionError("Federated user account is disabled")
+            user_id = str(user["id"])
+            username = str(user["username"])
+            await self.db.execute(
+                """
+                UPDATE users
+                SET display_name = ?, scopes_json = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (display_name or username, scopes_json, now_iso, user_id),
+            )
+        else:
+            raw_hint = "".join(
+                ch if (ch.isalnum() or ch in ("_", "-", ".", "@")) else "_"
+                for ch in (username_hint or "sso-user").strip().lower()
+            ).strip("_.-") or "sso-user"
+            username = raw_hint[:64]
+            conflict = await self.db.fetch_one("SELECT id FROM users WHERE username = ?", (username,))
+            if conflict is not None:
+                username = f"{username[:55]}-{secrets.token_hex(3)}"
+            user_id = f"usr_{uuid.uuid4().hex[:12]}"
+            await self.db.save(
+                "users",
+                {
+                    "id": user_id,
+                    "username": username,
+                    "display_name": display_name or username,
+                    "password_hash": hash_password(secrets.token_urlsafe(48)),
+                    "scopes_json": scopes_json,
+                    "identity_provider": provider,
+                    "external_subject": external_subject,
+                    "enabled": 1,
+                    "created_at": now_iso,
+                    "updated_at": now_iso,
+                },
+            )
+
+        raw_token = secrets.token_urlsafe(32)
+        get_redactor().register(raw_token)
+        expires_at = (now_dt + timedelta(seconds=self.session_ttl_seconds)).isoformat()
+        session_id = f"ses_{uuid.uuid4().hex[:12]}"
+        await self.db.save(
+            "sessions",
+            {
+                "id": session_id,
+                "user_id": user_id,
+                "token_hash": _hash_token(raw_token),
+                "expires_at": expires_at,
+                "created_at": now_iso,
+                "last_seen_at": now_iso,
+                "revoked": 0,
+            },
+        )
+        principal = Principal(
+            id=user_id,
+            name=username,
+            actor_type="user",
+            scopes=scopes,
+            credential_id=session_id,
+        )
+        return principal, raw_token
+
     async def validate_session(self, token: str) -> Principal | None:
         if not token:
             return None

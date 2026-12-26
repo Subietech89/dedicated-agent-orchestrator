@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from app import __version__
 from app.api.deps import get_container, require_scope
 from app.safety.policies import InfrastructureGuardrail
+from app.safety.ssrf import UnsafeURLError
 from app.schemas import (
     InvalidStateTransitionError,
     JobState,
@@ -134,6 +135,7 @@ class CreateJobRequest(BaseModel):
     workload_class: str = "project"
     requested_model: str | None = None
     idempotency_key: str | None = None
+    callback_url: str | None = None
     max_retries: int = 1
     timeout_seconds: float = 120.0
     payload: dict[str, Any] = Field(default_factory=dict)
@@ -161,7 +163,10 @@ async def create_job(
     principal: Principal = Depends(require_scope(PermissionScope.EXECUTE)),
 ) -> dict[str, Any]:
     container = get_container(request)
-    return await container.jobs.create_job(payload.model_dump(), actor=principal)
+    try:
+        return await container.jobs.create_job(payload.model_dump(), actor=principal)
+    except (UnsafeURLError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/jobs/{job_id}")
@@ -252,6 +257,7 @@ class CreatePipelineRequest(BaseModel):
     priority: int = 80
     model: str | None = None
     allow_cloud: bool = False
+    callback_url: str | None = None
     auto_start: bool = True
     steps: list[dict[str, Any]] | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
@@ -290,11 +296,14 @@ async def create_pipeline(
     principal: Principal = Depends(require_scope(PermissionScope.EXECUTE)),
 ) -> dict[str, Any]:
     container = get_container(request)
-    return await container.pipelines.create_pipeline(
-        payload.model_dump(),
-        actor=principal,
-        auto_start=payload.auto_start,
-    )
+    try:
+        return await container.pipelines.create_pipeline(
+            payload.model_dump(),
+            actor=principal,
+            auto_start=payload.auto_start,
+        )
+    except (UnsafeURLError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/pipelines/{pipeline_id}")
@@ -759,6 +768,73 @@ async def export_config(
     container = get_container(request)
     await container.audit.record(action="config.export", actor=principal, target_type="system")
     return await container.db.export_configuration()
+
+
+class ConfigImportRequest(BaseModel):
+    content: str | dict[str, Any]
+    format: str = "auto"
+    dry_run: bool = False
+    auto_start_pipelines: bool = False
+    skip_existing_pipelines: bool = True
+
+
+@router.post("/settings/import")
+async def import_config(
+    payload: ConfigImportRequest,
+    request: Request,
+    principal: Principal = Depends(require_scope(PermissionScope.ADMIN)),
+) -> dict[str, Any]:
+    container = get_container(request)
+    try:
+        return await container.config_io.import_config(
+            payload.content,
+            fmt=payload.format,
+            actor=principal,
+            dry_run=payload.dry_run,
+            auto_start_pipelines=payload.auto_start_pipelines,
+            skip_existing_pipelines=payload.skip_existing_pipelines,
+        )
+    except (ValueError, UnsafeURLError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/callbacks")
+async def list_callback_deliveries(
+    request: Request,
+    target_type: str | None = None,
+    target_id: str | None = None,
+    status: str | None = None,
+    limit: int = Query(default=100, ge=1, le=500),
+    principal: Principal = Depends(require_scope(PermissionScope.READ)),
+) -> dict[str, Any]:
+    container = get_container(request)
+    items = await container.callbacks.list_deliveries(
+        target_type=target_type,
+        target_id=target_id,
+        status=status,
+        limit=limit,
+    )
+    return {"items": items}
+
+
+@router.post("/callbacks/{delivery_id}/retry")
+async def retry_callback_delivery(
+    delivery_id: str,
+    request: Request,
+    principal: Principal = Depends(require_scope(PermissionScope.CONTROL)),
+) -> dict[str, Any]:
+    container = get_container(request)
+    res = await container.callbacks.retry_delivery(delivery_id)
+    if res.get("status") == "unknown":
+        raise HTTPException(status_code=404, detail="Callback delivery not found")
+    await container.audit.record(
+        action="callback.retry",
+        actor=principal,
+        target_type="callback",
+        target_id=delivery_id,
+        details={"status": res.get("status")},
+    )
+    return res
 
 
 class NetworkVerifyRequest(BaseModel):

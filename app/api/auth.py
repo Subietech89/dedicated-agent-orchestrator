@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from urllib.parse import quote
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
 from app.api.deps import get_container, get_current_principal, require_scope
 from app.auth.local import AuthRateLimitedError
+from app.auth.oidc import OIDCAuthError
 from app.auth.scopes import DEFAULT_API_KEY_SCOPES, DEFAULT_MCP_SCOPES, parse_scopes
 from app.container import AppContainer
 from app.schemas import PermissionScope, Principal
@@ -24,9 +28,100 @@ class CreateCredentialRequest(BaseModel):
     scopes: list[str] | None = None
 
 
+@router.get("/providers")
+async def auth_providers(request: Request) -> dict[str, object]:
+    """Public discovery endpoint telling the login UI which sign-in methods are enabled."""
+    container = get_container(request)
+    return {
+        "local_enabled": container.settings.allow_local_login,
+        "oidc": {
+            "enabled": container.oidc.is_enabled,
+            "provider_name": container.settings.oidc_provider_name,
+            "login_url": "/api/auth/oidc/login",
+        },
+    }
+
+
+@router.get("/oidc/login")
+async def oidc_login(
+    request: Request,
+    redirect_to: str = Query(default="/"),
+) -> RedirectResponse:
+    container = get_container(request)
+    if not container.oidc.is_enabled:
+        raise HTTPException(status_code=404, detail="OIDC SSO is not enabled")
+    try:
+        auth_url = await container.oidc.begin_login(redirect_to=redirect_to)
+    except OIDCAuthError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return RedirectResponse(url=auth_url, status_code=302)
+
+
+@router.get("/oidc/callback")
+async def oidc_callback(
+    request: Request,
+    code: str | None = Query(default=None),
+    state: str | None = Query(default=None),
+    error: str | None = Query(default=None),
+    error_description: str | None = Query(default=None),
+) -> RedirectResponse:
+    container = get_container(request)
+    if not container.oidc.is_enabled:
+        raise HTTPException(status_code=404, detail="OIDC SSO is not enabled")
+    if error:
+        msg = error_description or error
+        await container.audit.record(
+            action="auth.oidc_login_failed",
+            actor="oidc",
+            actor_type="user",
+            status="failure",
+            details={"error": msg},
+        )
+        return RedirectResponse(url=f"/?oidc_error={quote(msg)}", status_code=302)
+
+    try:
+        principal, session_token, redirect_to = await container.oidc.complete_callback(
+            code=code or "",
+            state=state or "",
+        )
+    except OIDCAuthError as exc:
+        await container.audit.record(
+            action="auth.oidc_login_failed",
+            actor="oidc",
+            actor_type="user",
+            status="failure",
+            details={"error": str(exc)},
+        )
+        return RedirectResponse(url=f"/?oidc_error={quote(str(exc))}", status_code=302)
+
+    resp = RedirectResponse(url=redirect_to, status_code=302)
+    resp.set_cookie(
+        key=container.settings.cookie_name,
+        value=session_token,
+        httponly=True,
+        secure=container.settings.cookie_secure,
+        samesite="lax",
+        max_age=container.settings.session_ttl_seconds,
+        path="/",
+    )
+    await container.audit.record(
+        action="auth.oidc_login",
+        actor=principal,
+        target_type="session",
+        target_id=principal.credential_id or "",
+        details={"provider": container.settings.oidc_provider_name},
+    )
+    return resp
+
+
 @router.post("/login")
 async def login(payload: LoginRequest, request: Request, response: Response) -> dict[str, object]:
     container: AppContainer = get_container(request)
+    if not container.settings.allow_local_login:
+        raise HTTPException(
+            status_code=403,
+            detail={"error": {"code": "local_login_disabled", "message": "Local password login is disabled"}},
+        )
     client_host = request.client.host if request.client else "unknown"
     try:
         result = await container.identity.authenticate_user(

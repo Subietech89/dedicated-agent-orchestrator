@@ -4,7 +4,9 @@ import { AddResourceWizard } from "./components/AddResourceWizard";
 import { WorkspaceStudio } from "./components/WorkspaceStudio";
 import type {
   AuditRecord,
+  AuthProvidersInfo,
   BackupRecord,
+  CallbackDeliveryRecord,
   ContinuitySummary,
   CredentialItem,
   EventItem,
@@ -82,6 +84,11 @@ export const App: React.FC = () => {
   const [providerCreds, setProviderCreds] = useState<ProviderCredentialItem[]>([]);
   const [backups, setBackups] = useState<BackupRecord[]>([]);
   const [backupDir, setBackupDir] = useState<string>("");
+  const [callbacks, setCallbacks] = useState<CallbackDeliveryRecord[]>([]);
+  const [authProviders, setAuthProviders] = useState<AuthProvidersInfo | null>(null);
+  const [importText, setImportText] = useState("");
+  const [importDryRun, setImportDryRun] = useState(true);
+  const [importResult, setImportResult] = useState<Record<string, unknown> | null>(null);
   const [issuedSecret, setIssuedSecret] = useState<string | null>(null);
 
   // Resource wizard & inline edit
@@ -109,6 +116,7 @@ export const App: React.FC = () => {
   const [newPipeName, setNewPipeName] = useState("");
   const [newPipeBrief, setNewPipeBrief] = useState("");
   const [newPipeWorkspace, setNewPipeWorkspace] = useState("[Home]");
+  const [newPipeCallback, setNewPipeCallback] = useState("");
   const [draftSteps, setDraftSteps] = useState<DraftPipelineStep[]>(DEFAULT_PIPELINE_STEPS);
 
   // Schedule form
@@ -146,7 +154,7 @@ export const App: React.FC = () => {
   const refreshAll = useCallback(async () => {
     try {
       const wsQuery = workspaceFilter ? `?workspace=${encodeURIComponent(workspaceFilter)}` : "";
-      const [modeRes, resRes, modRes, jobRes, pipRes, contRes, schRes, perRes, audRes, evtRes, setRes] =
+      const [modeRes, resRes, modRes, jobRes, pipRes, contRes, schRes, perRes, audRes, evtRes, setRes, cbRes] =
         await Promise.all([
           apiFetch<ModeStatus>("/api/mode"),
           apiFetch<{ items: ResourceRecord[] }>("/api/resources"),
@@ -162,7 +170,8 @@ export const App: React.FC = () => {
           apiFetch<{ items: PersonaRecord[] }>("/api/personas"),
           apiFetch<{ items: AuditRecord[] }>("/api/audit?limit=60"),
           apiFetch<{ items: EventItem[] }>("/api/events/history?limit=80"),
-          apiFetch<{ verify_hostname?: string }>("/api/settings")
+          apiFetch<{ verify_hostname?: string }>("/api/settings"),
+          apiFetch<{ items: CallbackDeliveryRecord[] }>("/api/callbacks?limit=50")
         ]);
       setMode(modeRes);
       setResources(resRes.items);
@@ -178,6 +187,7 @@ export const App: React.FC = () => {
       setPersonas(perRes.items);
       setAudit(audRes.items);
       setEvents(evtRes.items);
+      setCallbacks(cbRes.items || []);
       if (setRes.verify_hostname && setRes.verify_hostname !== "localhost") {
         setNetHost((prev) => (prev === "localhost" ? setRes.verify_hostname || prev : prev));
       }
@@ -205,6 +215,15 @@ export const App: React.FC = () => {
   }, [workspaceFilter, user]);
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const oidcErr = params.get("oidc_error");
+    if (oidcErr) {
+      setLoginErr(oidcErr);
+      window.history.replaceState({}, document.title, window.location.pathname);
+    }
+    apiFetch<AuthProvidersInfo>("/api/auth/providers")
+      .then((info) => setAuthProviders(info))
+      .catch(() => setAuthProviders(null));
     apiFetch<{ id: string; name: string; scopes: string[] }>("/api/auth/me")
       .then((u) => setUser(u))
       .catch(() => setUser(null))
@@ -235,7 +254,8 @@ export const App: React.FC = () => {
             parsed.event_type.startsWith("mode.") ||
             parsed.event_type.startsWith("resource.") ||
             parsed.event_type.startsWith("pipeline.") ||
-            parsed.event_type.startsWith("schedule.")
+            parsed.event_type.startsWith("schedule.") ||
+            parsed.event_type.startsWith("callback.")
           ) {
             refreshAll();
           }
@@ -247,7 +267,8 @@ export const App: React.FC = () => {
         "mode.changed", "resource.created", "resource.updated", "resource.validated", "resource.activated",
         "resource.paused", "resource.resumed", "resource.health_changed", "gateway.routed",
         "job.created", "job.succeeded", "job.failed", "pipeline.created", "pipeline.step_completed",
-        "pipeline.succeeded", "pipeline.failed", "pipeline.paused", "handoff.posted", "schedule.triggered"
+        "pipeline.succeeded", "pipeline.failed", "pipeline.paused", "handoff.posted", "schedule.triggered",
+        "callback.delivered", "callback.failed"
       ].forEach((t) => source?.addEventListener(t, handleMsg));
     } catch {
       setSseStatus("polling");
@@ -393,6 +414,7 @@ export const App: React.FC = () => {
           name: newPipeName,
           brief: newPipeBrief,
           workspace: newPipeWorkspace,
+          callback_url: newPipeCallback.trim() || undefined,
           steps: draftSteps.map((s) => ({
             name: s.name || s.persona,
             persona: s.persona,
@@ -403,6 +425,7 @@ export const App: React.FC = () => {
       });
       setNewPipeName("");
       setNewPipeBrief("");
+      setNewPipeCallback("");
       setBannerOk("Pipeline launched (PROJECT_MODE active)");
       await refreshAll();
     } catch (err) {
@@ -425,6 +448,17 @@ export const App: React.FC = () => {
       await refreshAll();
     } catch (err) {
       setBannerErr(err instanceof Error ? err.message : `Job ${action} failed`);
+    }
+  };
+
+  const retryCallback = async (deliveryId: string) => {
+    setBannerErr(null);
+    try {
+      const res = await apiFetch<{ status: string }>(`/api/callbacks/${deliveryId}/retry`, { method: "POST" });
+      setBannerOk(`Callback retry result: ${res.status}`);
+      await refreshAll();
+    } catch (err) {
+      setBannerErr(err instanceof Error ? err.message : "Callback retry failed");
     }
   };
 
@@ -602,6 +636,42 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        setImportText(reader.result);
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  const runConfigImport = async () => {
+    setBannerErr(null);
+    setImportResult(null);
+    try {
+      const res = await apiFetch<Record<string, unknown>>("/api/settings/import", {
+        method: "POST",
+        body: JSON.stringify({
+          content: importText,
+          format: "auto",
+          dry_run: importDryRun,
+          auto_start_pipelines: false,
+          skip_existing_pipelines: true
+        })
+      });
+      setImportResult(res);
+      setBannerOk(importDryRun ? "Dry-run validation succeeded" : "Configuration imported");
+      if (!importDryRun) {
+        await refreshAll();
+      }
+    } catch (err) {
+      setBannerErr(err instanceof Error ? err.message : "Config import failed");
+    }
+  };
+
   const runNetworkVerify = async () => {
     try {
       const res = await apiFetch<Record<string, unknown>>("/api/network/verify", {
@@ -630,15 +700,43 @@ export const App: React.FC = () => {
             </div>
           </div>
           {loginErr && <div className="error-banner">{loginErr}</div>}
-          <div className="field" style={{ marginBottom: "0.7rem" }}>
-            <label>Username</label>
-            <input value={loginUser} onChange={(e) => setLoginUser(e.target.value)} autoComplete="username" />
-          </div>
-          <div className="field" style={{ marginBottom: "0.9rem" }}>
-            <label>Password</label>
-            <input type="password" value={loginPass} onChange={(e) => setLoginPass(e.target.value)} autoComplete="current-password" />
-          </div>
-          <button className="primary" style={{ width: "100%" }} type="submit">Authenticate</button>
+          {authProviders?.oidc.enabled && (
+            <div style={{ marginBottom: "0.9rem" }}>
+              <a
+                href={authProviders.oidc.login_url}
+                className="primary"
+                style={{
+                  display: "block",
+                  width: "100%",
+                  textAlign: "center",
+                  textDecoration: "none",
+                  padding: "0.6rem 0.9rem",
+                  borderRadius: "6px",
+                  boxSizing: "border-box"
+                }}
+              >
+                Sign in with {authProviders.oidc.provider_name}
+              </a>
+              {(authProviders.local_enabled ?? true) && (
+                <div className="muted mono" style={{ textAlign: "center", marginTop: "0.75rem", fontSize: "0.78rem" }}>
+                  — or local admin login —
+                </div>
+              )}
+            </div>
+          )}
+          {(authProviders?.local_enabled ?? true) && (
+            <>
+              <div className="field" style={{ marginBottom: "0.7rem" }}>
+                <label>Username</label>
+                <input value={loginUser} onChange={(e) => setLoginUser(e.target.value)} autoComplete="username" />
+              </div>
+              <div className="field" style={{ marginBottom: "0.9rem" }}>
+                <label>Password</label>
+                <input type="password" value={loginPass} onChange={(e) => setLoginPass(e.target.value)} autoComplete="current-password" />
+              </div>
+              <button className="primary" style={{ width: "100%" }} type="submit">Authenticate</button>
+            </>
+          )}
         </form>
       </div>
     );
@@ -916,39 +1014,73 @@ export const App: React.FC = () => {
         )}
 
         {tab === "jobs" && (
-          <div className="panel">
-            <h2>Active Jobs & Queue Status</h2>
-            <div className="btn-row" style={{ marginBottom: "0.7rem" }}>
-              {Object.entries(queueSummary).filter(([, c]) => c > 0).map(([s, c]) => (
-                <span key={s} className={badgeClass(s)}>{s}: {c}</span>
-              ))}
+          <>
+            <div className="panel">
+              <h2>Active Jobs & Queue Status</h2>
+              <div className="btn-row" style={{ marginBottom: "0.7rem" }}>
+                {Object.entries(queueSummary).filter(([, c]) => c > 0).map(([s, c]) => (
+                  <span key={s} className={badgeClass(s)}>{s}: {c}</span>
+                ))}
+              </div>
+              <div className="table-wrap">
+                <table>
+                  <thead><tr><th>Job ID</th><th>Type</th><th>Class</th><th>Model</th><th>Resource</th><th>State</th><th>Actions</th></tr></thead>
+                  <tbody>
+                    {jobs.map((j) => (
+                      <tr key={j.id}>
+                        <td className="mono">{j.id}</td>
+                        <td>{j.request_type}</td>
+                        <td className="mono">{j.workload_class}</td>
+                        <td className="mono">{j.requested_model || "-"}</td>
+                        <td className="mono">{j.selected_resource_id || "-"}</td>
+                        <td><span className={badgeClass(j.state)}>{j.state}</span></td>
+                        <td>
+                          <div className="btn-row" style={{ marginTop: 0 }}>
+                            {j.state === "QUEUED" && <button onClick={() => jobAction(j.id, "pause")}>Pause</button>}
+                            {j.state === "PAUSED" && <button onClick={() => jobAction(j.id, "resume")}>Resume</button>}
+                            {["FAILED", "CANCELED"].includes(j.state) && <button onClick={() => jobAction(j.id, "retry")}>Retry</button>}
+                            {["QUEUED", "PAUSED", "WAITING"].includes(j.state) && <button className="danger" onClick={() => jobAction(j.id, "cancel")}>Cancel</button>}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
-            <div className="table-wrap">
-              <table>
-                <thead><tr><th>Job ID</th><th>Type</th><th>Class</th><th>Model</th><th>Resource</th><th>State</th><th>Actions</th></tr></thead>
-                <tbody>
-                  {jobs.map((j) => (
-                    <tr key={j.id}>
-                      <td className="mono">{j.id}</td>
-                      <td>{j.request_type}</td>
-                      <td className="mono">{j.workload_class}</td>
-                      <td className="mono">{j.requested_model || "-"}</td>
-                      <td className="mono">{j.selected_resource_id || "-"}</td>
-                      <td><span className={badgeClass(j.state)}>{j.state}</span></td>
-                      <td>
-                        <div className="btn-row" style={{ marginTop: 0 }}>
-                          {j.state === "QUEUED" && <button onClick={() => jobAction(j.id, "pause")}>Pause</button>}
-                          {j.state === "PAUSED" && <button onClick={() => jobAction(j.id, "resume")}>Resume</button>}
-                          {["FAILED", "CANCELED"].includes(j.state) && <button onClick={() => jobAction(j.id, "retry")}>Retry</button>}
-                          {["QUEUED", "PAUSED", "WAITING"].includes(j.state) && <button className="danger" onClick={() => jobAction(j.id, "cancel")}>Cancel</button>}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+
+            <div className="panel">
+              <h2>Webhook / Callback Deliveries</h2>
+              <p className="muted">Persisted outbound deliveries for completed/failed jobs and pipelines (HMAC-signed when <span className="mono">ORCHESTRATOR_CALLBACK_SECRET</span> is set).</p>
+              <div className="table-wrap">
+                <table>
+                  <thead><tr><th>ID</th><th>Target</th><th>Event</th><th>Destination</th><th>Status</th><th>Attempts</th><th>HTTP</th><th>Error</th><th>Action</th></tr></thead>
+                  <tbody>
+                    {callbacks.length === 0 && (
+                      <tr><td colSpan={9} className="muted">No callback deliveries recorded yet.</td></tr>
+                    )}
+                    {callbacks.map((c) => (
+                      <tr key={c.delivery_id}>
+                        <td className="mono">{c.delivery_id}</td>
+                        <td className="mono">{c.target_type}:{c.target_id || "-"}</td>
+                        <td className="mono">{c.event_type}</td>
+                        <td className="mono muted">{c.destination_url}</td>
+                        <td><span className={badgeClass(c.status === "delivered" ? "pass" : c.status === "failed" ? "fail" : c.status)}>{c.status}</span></td>
+                        <td className="mono">{c.attempts}</td>
+                        <td className="mono">{c.status_code ?? "-"}</td>
+                        <td className="muted">{c.error || "-"}</td>
+                        <td>
+                          {c.status === "failed" && (
+                            <button onClick={() => retryCallback(c.delivery_id)}>Retry</button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
-          </div>
+          </>
         )}
 
         {tab === "pipelines" && (
@@ -963,6 +1095,10 @@ export const App: React.FC = () => {
                     <option value="[Home]">[Home]</option>
                     <option value="[Work]">[Work]</option>
                   </select>
+                </div>
+                <div className="field">
+                  <label>Callback URL (optional, allowlisted)</label>
+                  <input value={newPipeCallback} onChange={(e) => setNewPipeCallback(e.target.value)} placeholder="https://automation.lan.example/webhook" />
                 </div>
               </div>
               <div className="field" style={{ marginTop: "0.6rem" }}>
@@ -1260,30 +1396,62 @@ export const App: React.FC = () => {
             </div>
 
             {isAdmin && (
-              <div className="panel">
-                <h2>Backup & Restore Status</h2>
-                <p className="muted mono">Backup dir: {backupDir || "./backups"}</p>
-                <div className="btn-row" style={{ marginBottom: "0.65rem" }}>
-                  <button className="primary" onClick={createBackupNow}>Create Backup Now</button>
-                  <button onClick={exportConfig}>Export Config (No Secrets)</button>
+              <>
+                <div className="panel">
+                  <h2>Backup & Restore Status</h2>
+                  <p className="muted mono">Backup dir: {backupDir || "./backups"}</p>
+                  <div className="btn-row" style={{ marginBottom: "0.65rem" }}>
+                    <button className="primary" onClick={createBackupNow}>Create Backup Now</button>
+                    <button onClick={exportConfig}>Export Config (No Secrets)</button>
+                  </div>
+                  <div className="table-wrap">
+                    <table>
+                      <thead><tr><th>File</th><th>Schema</th><th>Size (bytes)</th><th>SHA-256</th><th>Created</th></tr></thead>
+                      <tbody>
+                        {backups.map((b) => (
+                          <tr key={b.filename}>
+                            <td className="mono">{b.filename}</td>
+                            <td className="mono">{b.schema_version || "-"}</td>
+                            <td className="mono">{b.size_bytes}</td>
+                            <td className="mono muted">{b.checksum_sha256.slice(0, 16)}...</td>
+                            <td className="mono muted">{b.created_at}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
-                <div className="table-wrap">
-                  <table>
-                    <thead><tr><th>File</th><th>Schema</th><th>Size (bytes)</th><th>SHA-256</th><th>Created</th></tr></thead>
-                    <tbody>
-                      {backups.map((b) => (
-                        <tr key={b.filename}>
-                          <td className="mono">{b.filename}</td>
-                          <td className="mono">{b.schema_version || "-"}</td>
-                          <td className="mono">{b.size_bytes}</td>
-                          <td className="mono muted">{b.checksum_sha256.slice(0, 16)}...</td>
-                          <td className="mono muted">{b.created_at}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+
+                <div className="panel">
+                  <h2>Declarative Config Import (YAML / JSON)</h2>
+                  <p className="muted">Idempotently import <span className="mono">resources.yaml</span>, <span className="mono">pipelines.yaml</span>, or a secret-free JSON export. Plaintext secrets are rejected; use <span className="mono">auth_ref</span> references.</p>
+                  <div className="field" style={{ marginBottom: "0.6rem" }}>
+                    <label>Upload YAML/JSON File (optional)</label>
+                    <input type="file" accept=".yaml,.yml,.json" onChange={handleImportFile} />
+                  </div>
+                  <div className="field">
+                    <label>YAML or JSON Content</label>
+                    <textarea
+                      rows={6}
+                      className="mono"
+                      value={importText}
+                      onChange={(e) => setImportText(e.target.value)}
+                      placeholder={"resources:\n  - id: node-1\n    display_name: LocalAI\n    provider_type: localai\n    base_url: http://localai:8080"}
+                    />
+                  </div>
+                  <div className="btn-row">
+                    <label className="checkbox-row" style={{ paddingTop: 0 }}>
+                      <input type="checkbox" checked={importDryRun} onChange={(e) => setImportDryRun(e.target.checked)} /> Dry Run (validate only)
+                    </label>
+                    <button className="primary" disabled={!importText.trim()} onClick={runConfigImport}>
+                      {importDryRun ? "Validate Config" : "Import Config"}
+                    </button>
+                  </div>
+                  {importResult && (
+                    <pre className="log-feed" style={{ marginTop: "0.65rem" }}>{JSON.stringify(importResult, null, 2)}</pre>
+                  )}
                 </div>
-              </div>
+              </>
             )}
 
             <div className="panel">

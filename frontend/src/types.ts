@@ -82,6 +82,7 @@ export interface JobRecord {
   routing_reason: string | null;
   state: string;
   retry_count: number;
+  callback_url?: string | null;
   error_text: string | null;
   created_at: string;
   completed_at: string | null;
@@ -120,6 +121,7 @@ export interface PipelineRecord {
   state: string;
   current_step_index: number;
   total_steps: number;
+  callback_url?: string | null;
   summary: string | null;
   error_text: string | null;
   steps: PipelineStep[];
@@ -220,6 +222,30 @@ export interface BackupRecord {
   schema_version: string;
   label: string;
   created_at: string;
+}
+
+export interface AuthProvidersInfo {
+  local_enabled: boolean;
+  oidc: {
+    enabled: boolean;
+    provider_name: string;
+    login_url: string;
+  };
+}
+
+export interface CallbackDeliveryRecord {
+  delivery_id: string;
+  target_type: string;
+  target_id: string;
+  event_type: string;
+  destination_url: string;
+  idempotency_key: string | null;
+  attempts: number;
+  status: string;
+  status_code: number | null;
+  error: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface ProjectRecord {

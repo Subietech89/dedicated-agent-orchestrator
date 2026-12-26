@@ -4,6 +4,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        INCLUDE_NODE: ${ORCHESTRATOR_INCLUDE_NODE:-false}
     container_name: orchestrator-mock-provider
     command: ["uvicorn", "app.workers.mock_provider:app", "--host", "0.0.0.0", "--port", "8081"]
     ports:

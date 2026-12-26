@@ -29,6 +29,8 @@ def create_app(
     *,
     transport_factory: Any = None,
     docker_proxy_transport: Any = None,
+    callback_transport: Any = None,
+    oidc_transport: Any = None,
 ) -> FastAPI:
     cfg = settings or get_settings()
     configure_logging(cfg.log_level, cfg.log_format)
@@ -36,6 +38,8 @@ def create_app(
         cfg,
         transport_factory=transport_factory,
         docker_proxy_transport=docker_proxy_transport,
+        callback_transport=callback_transport,
+        oidc_transport=oidc_transport,
     )
 
     @asynccontextmanager

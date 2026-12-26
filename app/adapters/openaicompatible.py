@@ -57,7 +57,7 @@ class OpenAICompatibleAdapter(ResourceProvider):
             validate_http_url(self.config.base_url, allow_private=True)
         except UnsafeURLError as exc:
             errors.append(str(exc))
-        if self.config.health_url:
+        if self.config.health_url and not self.config.health_url.startswith("/"):
             try:
                 validate_http_url(self.config.health_url, allow_private=True)
             except UnsafeURLError as exc:
