@@ -1,6 +1,6 @@
 services:
   orchestrator-staging:
-    image: dedicated-agent-orchestrator:${ORCHESTRATOR_IMAGE_TAG:-0.3.0}
+    image: dedicated-agent-orchestrator:${ORCHESTRATOR_IMAGE_TAG:-0.3.1}
     container_name: orchestrator-staging
     restart: unless-stopped
     env_file:

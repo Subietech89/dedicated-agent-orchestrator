@@ -6,6 +6,14 @@ RUN if [ -f package-lock.json ]; then npm ci; else npm install; fi
 COPY frontend/ ./
 RUN npm run build
 
+# Stage optional Node.js 22 payload without requiring BuildKit --mount=type=bind
+ARG INCLUDE_NODE=false
+RUN mkdir -p /opt/node-payload/bin /opt/node-payload/lib && \
+    if [ "$INCLUDE_NODE" = "true" ]; then \
+      cp -a /usr/local/bin/node /opt/node-payload/bin/node && \
+      cp -a /usr/local/lib/node_modules /opt/node-payload/lib/node_modules; \
+    fi
+
 # Stage 2: Python 3.12 runtime (non-root, no Docker socket)
 FROM python:3.12-slim-bookworm AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -21,12 +29,9 @@ RUN apt-get update && \
     apt-get install -y --no-install-recommends git && \
     rm -rf /var/lib/apt/lists/*
 
-# Optional Node.js 22 runtime for JS/TS workspace exec (keep false for minimal image)
-ARG INCLUDE_NODE=false
-RUN --mount=type=bind,from=frontend-builder,source=/usr/local,target=/mnt/node \
-    if [ "$INCLUDE_NODE" = "true" ]; then \
-      cp -a /mnt/node/bin/node /usr/local/bin/node && \
-      cp -a /mnt/node/lib/node_modules /usr/local/lib/node_modules && \
+# Optional Node.js 22 runtime for JS/TS workspace exec (keep INCLUDE_NODE=false for minimal image)
+COPY --from=frontend-builder /opt/node-payload/ /usr/local/
+RUN if [ -x /usr/local/bin/node ]; then \
       ln -sf /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && \
       ln -sf /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx && \
       node --version && npm --version; \

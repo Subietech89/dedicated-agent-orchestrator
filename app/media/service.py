@@ -7,14 +7,19 @@ import json
 import uuid
 from typing import Any
 
+import httpx
+
 from app.adapters.base import ProviderError
-from app.gateway.router import DeterministicRouter, RoutingCandidate, RoutingError
+from app.gateway.router import DeterministicRouter, RoutingCandidate, RoutingError, SlotLease
 from app.modes.controller import ModeController
 from app.resources.service import ResourceService
 from app.safety.redaction import get_redactor
 from app.schemas import JobState, Principal, ResourceState, utc_now_iso
 from app.workers.events import EventBus
 from app.workspaces.files import WorkspaceFileManager
+
+_NON_2D_IMAGE_TOKENS = ("upscaler", "trellis", "whisper", "audio", "geometry")
+_PREFERRED_2D_IMAGE_TOKENS = ("flux", "sd-", "dreamshaper", "sdxl", "dall-e", "imagen")
 
 
 class MediaService:
@@ -27,6 +32,7 @@ class MediaService:
         events: EventBus,
         *,
         default_queue_timeout: float = 30.0,
+        download_transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.resources = resources
         self.router = router
@@ -34,6 +40,39 @@ class MediaService:
         self.mode = mode
         self.events = events
         self.default_queue_timeout = default_queue_timeout
+        self._download_transport = download_transport
+
+    async def _resolve_media_model(
+        self,
+        requested_model: str | None,
+        *,
+        media_type: str,
+        lease: SlotLease,
+    ) -> str | None:
+        """Resolve model aliases, prefer 2D image models on multi-model nodes, and avoid non-2D defaults."""
+        if requested_model and requested_model.strip():
+            name = requested_model.strip()
+            alias_row = await self.resources.db.get("model_aliases", name, pk="alias")
+            if alias_row is not None and bool(alias_row.get("enabled", 1)) and alias_row.get("target_model"):
+                return str(alias_row["target_model"])
+            return name
+
+        if media_type == "image":
+            alias_row = await self.resources.db.get("model_aliases", "image-gen", pk="alias")
+            if alias_row is not None and bool(alias_row.get("enabled", 1)) and alias_row.get("target_model"):
+                return str(alias_row["target_model"])
+
+            supported = lease.resource.get("supported_models") or []
+            for candidate_model in supported:
+                model_str = str(candidate_model).strip()
+                lower = model_str.lower()
+                if not model_str or any(tok in lower for tok in _NON_2D_IMAGE_TOKENS):
+                    continue
+                if any(tok in lower for tok in _PREFERRED_2D_IMAGE_TOKENS):
+                    return model_str
+
+        fallback = str(lease.target_model or "").strip()
+        return fallback or None
 
     async def _select_media_candidates(
         self,
@@ -146,13 +185,20 @@ class MediaService:
         # Share GPU-slot lease with LLM inference so media never collides on the same GPU
         lease = await self.router.acquire_slot(candidates, queue_timeout_seconds=self.default_queue_timeout)
         rid = str(lease.resource["id"])
+        resolved_model = await self._resolve_media_model(model, media_type=norm_type, lease=lease)
         adapter = await self.resources.build_adapter(lease.resource)
-        req_payload = {
+        raw_payload: dict[str, Any] = {
             "prompt": prompt,
             "negative_prompt": negative_prompt,
-            "model": model or lease.target_model or None,
-            **(params or {}),
+            "model": resolved_model,
         }
+        if norm_type == "image":
+            raw_payload["size"] = "512x512"
+            raw_payload["response_format"] = "b64_json"
+        if params:
+            raw_payload.update(params)
+        req_payload = {k: v for k, v in raw_payload.items() if v is not None}
+
         try:
             await self.resources.db.execute(
                 "UPDATE jobs SET state = ?, selected_resource_id = ?, routing_reason = ?, started_at = ?, updated_at = ? WHERE id = ?",
@@ -170,8 +216,21 @@ class MediaService:
                 ext = "mp4" if norm_type == "video" else "png"
                 subdir = "media/videos" if norm_type == "video" else "media/images"
                 for idx, item in enumerate(data_items):
-                    if isinstance(item, dict) and item.get("b64_json"):
+                    if not isinstance(item, dict):
+                        continue
+                    raw_bytes: bytes | None = None
+                    if item.get("b64_json"):
                         raw_bytes = base64.b64decode(str(item["b64_json"]))
+                    elif item.get("url") and str(item["url"]).startswith(("http://", "https://")):
+                        async with httpx.AsyncClient(
+                            timeout=30.0,
+                            verify=bool(lease.resource.get("tls_verify", True)),
+                            transport=self._download_transport,
+                        ) as dl_client:
+                            dl_resp = await dl_client.get(str(item["url"]))
+                            dl_resp.raise_for_status()
+                            raw_bytes = dl_resp.content
+                    if raw_bytes is not None:
                         rel_name = f"{subdir}/{media_id}_{idx}.{ext}"
                         art = await self.files.save_bytes(
                             project_id,
@@ -186,8 +245,8 @@ class MediaService:
 
             done_at = utc_now_iso()
             await self.resources.db.execute(
-                "UPDATE media_jobs SET status = ?, resource_id = ?, output_artifact_ids_json = ?, updated_at = ? WHERE id = ?",
-                ("SUCCEEDED", rid, json.dumps(artifact_ids), done_at, media_id),
+                "UPDATE media_jobs SET status = ?, resource_id = ?, model = ?, output_artifact_ids_json = ?, updated_at = ? WHERE id = ?",
+                ("SUCCEEDED", rid, resolved_model or "", json.dumps(artifact_ids), done_at, media_id),
             )
             await self.resources.db.execute(
                 "UPDATE jobs SET state = ?, completed_at = ?, updated_at = ? WHERE id = ?",
@@ -199,6 +258,7 @@ class MediaService:
                 "job_id": job_id,
                 "project_id": project_id,
                 "media_type": norm_type,
+                "model": resolved_model,
                 "status": "SUCCEEDED",
                 "resource_id": rid,
                 "artifacts": artifacts,
@@ -211,8 +271,8 @@ class MediaService:
             err = get_redactor().redact_text(str(exc))
             fail_at = utc_now_iso()
             await self.resources.db.execute(
-                "UPDATE media_jobs SET status = ?, resource_id = ?, error_text = ?, updated_at = ? WHERE id = ?",
-                ("FAILED", rid, err, fail_at, media_id),
+                "UPDATE media_jobs SET status = ?, resource_id = ?, model = ?, error_text = ?, updated_at = ? WHERE id = ?",
+                ("FAILED", rid, resolved_model or "", err, fail_at, media_id),
             )
             await self.resources.db.execute(
                 "UPDATE jobs SET state = ?, error_text = ?, completed_at = ?, updated_at = ? WHERE id = ?",

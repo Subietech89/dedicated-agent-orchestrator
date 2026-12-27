@@ -23,6 +23,8 @@ async def test_interrupted_pipeline_recovers_and_resumes_after_restart(
         admin_password="pw",
         database_path=str(tmp_path / "pipe_recover.db"),
         backup_dir=str(tmp_path / "backups"),
+        workspaces_dir=str(tmp_path / "workspaces"),
+        frontend_dist_dir=str(tmp_path / "no-dist"),
         enable_background_tasks=False,
     )
 

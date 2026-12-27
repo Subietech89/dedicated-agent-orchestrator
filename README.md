@@ -3,7 +3,7 @@
 A private, extensible, provider-neutral AI orchestration control plane ("Brain") for coordinating local, remote, self-hosted, and cloud compute resources, sequential multi-agent pipelines, background jobs, and operational workflows.
 
 > **Network posture:** Private LAN-first (optional remote/VPN access when explicitly opted in)
-> **Version:** `0.3.0` (Workspace Studio, Failover Brain, Generic OIDC SSO, Persisted Webhooks + JobWorker, Declarative YAML/JSON Import, GPU Node Toggle Scripts & Optional Node.js Runtime)
+> **Version:** `0.3.1` (Workspace Studio, Failover Brain, Generic OIDC SSO, Persisted Webhooks + JobWorker, Declarative YAML/JSON Import, GPU Node Toggle Scripts & Optional Node.js Runtime)
 
 ## Key Capabilities
 

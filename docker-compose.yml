@@ -1,6 +1,6 @@
 services:
   orchestrator:
-    image: dedicated-agent-orchestrator:${ORCHESTRATOR_IMAGE_TAG:-0.3.0}
+    image: dedicated-agent-orchestrator:${ORCHESTRATOR_IMAGE_TAG:-0.3.1}
     build:
       context: .
       dockerfile: Dockerfile

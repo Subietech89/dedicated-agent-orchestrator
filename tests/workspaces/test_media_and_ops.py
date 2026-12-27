@@ -153,3 +153,96 @@ async def test_ops_diagnostics_knowledge_failover_and_mcp(app_client: tuple[Any,
     briefing = (await client.get("/api/failover/briefing")).json()
     assert briefing["last_agy_sync"] is not None
     assert briefing["docker_proxy"]["unhealthy_containers"][0]["names"] == ["caddy"]
+
+
+@pytest.mark.asyncio
+async def test_media_alias_resolution_2d_default_and_url_download(
+    app_client: tuple[Any, httpx.AsyncClient],
+) -> None:
+    app, client = app_client
+    await client.post("/api/auth/login", json={"username": "admin", "password": "test-admin-password"})
+
+    captured_requests: list[dict[str, Any]] = []
+    png_bytes = b"\x89PNG\r\n\x1a\nfake-png-content"
+    media_mock = FastAPI()
+
+    @media_mock.get("/readyz")
+    async def _readyz() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @media_mock.get("/v1/models")
+    async def _models() -> dict[str, Any]:
+        return {
+            "data": [
+                {"id": "trellis2-4b-geometry"},
+                {"id": "whisper-large"},
+                {"id": "sd-dreamshaper-8"},
+                {"id": "flux-dev"},
+            ]
+        }
+
+    @media_mock.post("/v1/images/generations")
+    async def _gen(payload: dict[str, Any]) -> dict[str, Any]:
+        captured_requests.append(dict(payload))
+        return {"data": [{"url": "http://media-dl.mock/out.png"}]}
+
+    dl_mock = FastAPI()
+
+    @dl_mock.get("/out.png")
+    async def _out() -> Any:
+        from fastapi.responses import Response
+
+        return Response(content=png_bytes, media_type="image/png")
+
+    c = app.state.container
+    c.resources._transport_factory = lambda _res: httpx.ASGITransport(app=media_mock)
+    c.media._download_transport = httpx.ASGITransport(app=dl_mock)
+
+    await client.post(
+        "/api/resources",
+        json={
+            "id": "multi-node",
+            "display_name": "Multi-model LocalAI",
+            "provider_type": "localai",
+            "base_url": "http://multi.mock:8080",
+            "is_gpu": True,
+            "gpu_slot_limit": 1,
+            "declared_capabilities": {"image_generation": True},
+        },
+    )
+    await client.post("/api/resources/multi-node/validate")
+    await client.post("/api/resources/multi-node/activate")
+
+    proj = (await client.post("/api/projects", json={"name": "Media Regression", "category": "media"})).json()
+    pid = proj["id"]
+
+    # 1. No model & no alias -> skips trellis2/whisper, picks sd-dreamshaper-8, defaults size/response_format, downloads URL artifact
+    r1 = await client.post(f"/api/projects/{pid}/media/generate", json={"media_type": "image", "prompt": "synthwave grid"})
+    assert r1.status_code == 201
+    assert captured_requests[-1]["model"] == "sd-dreamshaper-8"
+    assert captured_requests[-1]["size"] == "512x512"
+    assert captured_requests[-1]["response_format"] == "b64_json"
+    assert all(v is not None for v in captured_requests[-1].values())
+    assert len(r1.json()["output_artifact_ids"]) == 1
+    aid1 = r1.json()["output_artifact_ids"][0]
+    dl1 = await client.get(f"/api/projects/{pid}/artifacts/{aid1}/download")
+    assert dl1.status_code == 200
+    assert dl1.content == png_bytes
+
+    # 2. Explicit enabled alias 'image-gen' resolves to target_model 'flux-dev'
+    await client.post("/api/models/aliases", json={"alias": "image-gen", "target_model": "flux-dev"})
+    r2 = await client.post(
+        f"/api/projects/{pid}/media/generate",
+        json={"media_type": "image", "prompt": "cyber skyline", "model": "image-gen"},
+    )
+    assert r2.status_code == 201
+    assert captured_requests[-1]["model"] == "flux-dev"
+
+    # 3. Omitting model with enabled 'image-gen' alias uses alias target_model
+    r3 = await client.post(
+        f"/api/projects/{pid}/media/generate",
+        json={"media_type": "image", "prompt": "neon owl"},
+    )
+    assert r3.status_code == 201
+    assert captured_requests[-1]["model"] == "flux-dev"
+

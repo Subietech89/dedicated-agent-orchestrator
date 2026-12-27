@@ -132,6 +132,8 @@ async def test_restart_recovery_persists_state(tmp_path: Path, transport_factory
         admin_password="pw",
         database_path=str(tmp_path / "recover.db"),
         backup_dir=str(tmp_path / "backups"),
+        workspaces_dir=str(tmp_path / "workspaces"),
+        frontend_dist_dir=str(tmp_path / "no-dist"),
         enable_background_tasks=False,
     )
 

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dedicated-agent-orchestrator"
-version = "0.3.0"
+version = "0.3.1"
 description = "Provider-neutral AI orchestration control plane and Workspace Studio for local, remote, self-hosted, and cloud compute resources."
 readme = "README.md"
 license = "MIT"
